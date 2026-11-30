@@ -1,0 +1,34 @@
+Source branch: mnk-hud-reminder-20261128
+Source HEAD: a4d05e7fd0af904130809c334a6008d62c24db6a
+Snapshot branch: source-snapshot-20261130-165955
+
+Included source files:
+apps/victory/src/run.rs
+crates/victory-gpu/build.rs
+crates/victory-gpu/src/host/menu.rs
+crates/victory-gpu/src/lib.rs
+crates/victory-gpu/src/pipeline.rs
+crates/victory-gpu/src/pipeline/host.rs
+crates/victory-gpu/src/shader_cache.rs
+crates/victory-gpu/src/streamline.rs
+crates/victory-gpu/src/streamline/fsr.rs
+crates/victory-gpu/src/streamline/fsr4.rs
+crates/victory-hle/src/modules/fidelityfx.rs
+crates/victory-hle/src/modules/gameinput.rs
+crates/victory-hle/src/modules/lifecycle.rs
+crates/victory-hle/src/modules/mnk.rs
+crates/victory-shader/build.rs
+crates/victory-shader/Cargo.toml
+crates/victory-shader/src/emit/container.rs
+crates/victory-shader/src/emit/host.rs
+crates/victory-shader/src/emit/intersect.rs
+crates/victory-shader/src/emit/lower.rs
+crates/victory-shader/src/emit/lower/amd.rs
+crates/victory-shader/src/emit/mod.rs
+crates/victory-shader/src/emit/shader.rs
+crates/victory-shader/src/emit/size_tests.rs
+crates/victory-shader/src/emit/validator.rs
+crates/victory-shader/src/emit/waterfall_tests.rs
+crates/victory-shader/src/lib.rs
+install-validator-ffi-fix.ps1
+scripts/play-foxhound.ps1

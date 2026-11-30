@@ -1,0 +1,3232 @@
+diff --git a/apps/victory/src/run.rs b/apps/victory/src/run.rs
+index a2b4b1b..d8ff00a 100644
+--- a/apps/victory/src/run.rs
++++ b/apps/victory/src/run.rs
+@@ -120,10 +120,9 @@ pub fn run(
+     // A title that relaunched itself: the old process must be gone first.
+     victory_hle::modules::lifecycle::wait_for_previous();
+     let cfg = victory_core::Config::load()?;
+-    // DLSS and frame generation (`VICTORY_DLSS`, `VICTORY_FRAMEGEN`): Streamline
+-    // is loaded before anything of the title or the host GPU, and fails soft;
+-    // only if it offers one of them does the title render through its
+-    // FidelityFX path, which DLSS takes over (`native_1440p::prepare_upscaler`).
++    // DLSS, frame generation and PC FSR4 use the title's FidelityFX render
++    // path (`native_1440p::prepare_upscaler`); FSR4 dispatches through the
++    // AMD PC/DX12 provider on Victory's host device.
+     let mut asked = victory_hle::streamline::Asked::from_env().map_err(anyhow::Error::msg)?;
+     asked.series_s = matches!(console, Console::SeriesS);
+     let available = victory_hle::streamline::init(&asked);
+@@ -133,11 +132,14 @@ pub fn run(
+     let fsr_path = std::env::var_os("VICTORY_FSR_PATH").is_some_and(|v| v == "1");
+     // (FSR 3 frame generation reads the upscaling's inputs as DLSS Frame
+     // Generation does: the title renders through its FidelityFX path too.)
+-    let upscaler = (available.dlss || available.framegen || available.fsr_framegen || fsr_path).then_some(asked.mode);
++    let upscaler = (available.dlss || available.framegen || available.fsr_framegen || available.fsr4_upscaler || fsr_path).then_some(asked.mode);
+     // What this card does for frame generation (also on the picture for the first seconds).
+     for (i, line) in victory_hle::streamline::notice_at_start().iter().enumerate() {
+         println!("{}{line}", if i == 0 { "frame gen      " } else { "               " });
+     }
++    if available.fsr4_upscaler {
++        println!("upscaling      AMD FSR 4.1.2 PC/DX12 ({})", asked.mode.name());
++    }
+     if fsr_path && !asked.any() {
+         println!("upscaling      the title's own FidelityFX at the {} scale (VICTORY_FSR_PATH=1)", asked.mode.name());
+     }
+diff --git a/crates/victory-gpu/build.rs b/crates/victory-gpu/build.rs
+index 9dcfa61..7087e33 100644
+--- a/crates/victory-gpu/build.rs
++++ b/crates/victory-gpu/build.rs
+@@ -16,6 +16,7 @@ fn files(dir: &Path, out: &mut Vec<PathBuf>) {
+ }
+ 
+ fn main() {
++    agility_runtime();
+     let here = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap_or_default());
+     let crates = here.join("..");
+     let root = crates.join("..");
+@@ -43,3 +44,52 @@ fn main() {
+     println!("cargo:rerun-if-changed=build.rs");
+     println!("cargo:rustc-env=VICTORY_TRANSLATOR={}", hash.finalize().to_hex());
+ }
++
++
++// Detects the staged Agility SDK and enables it for this crate's test host.
++fn agility_runtime() {
++    println!("cargo:rustc-check-cfg=cfg(agility_runtime)");
++
++    if std::env::var("CARGO_CFG_TARGET_OS").ok().as_deref() != Some("windows") {
++        return;
++    }
++
++    let out = std::path::PathBuf::from(
++        std::env::var_os("OUT_DIR").expect("OUT_DIR is set by Cargo")
++    );
++
++    let Some(profile_dir) = out.ancestors().nth(3) else {
++        return;
++    };
++
++    let agility_dir = profile_dir.join("D3D12");
++    println!("cargo:rerun-if-changed={}", agility_dir.display());
++
++    let runtime = agility_dir.join("D3D12Core.dll");
++    let Ok(bytes) = std::fs::read(&runtime) else {
++        return;
++    };
++
++    let Some(version) = agility_sdk_version(&bytes) else {
++        println!("cargo:warning=Could not read Agility SDK version from D3D12Core.dll");
++        return;
++    };
++
++    println!("cargo:rustc-cfg=agility_runtime");
++    println!("cargo:rustc-env=VICTORY_AGILITY_SDK_VERSION={version}");
++    println!("cargo:warning=Agility SDK 1.{version} enabled for GPU tests");
++}
++
++// Same VS_FIXEDFILEINFO version detection used by apps/victory/src/main.rs.
++fn agility_sdk_version(dll: &[u8]) -> Option<u32> {
++    let signature = 0xFEEF_04BD_u32.to_le_bytes();
++    let at = dll.windows(4).position(|w| w == signature)?;
++
++    let most = u32::from_le_bytes(
++        dll.get(at + 8..at + 12)?.try_into().ok()?
++    );
++
++    let (major, minor) = (most >> 16, most & 0xffff);
++
++    (major == 1 && minor >= 600).then_some(minor)
++}
+\ No newline at end of file
+diff --git a/crates/victory-gpu/src/host/menu.rs b/crates/victory-gpu/src/host/menu.rs
+index 85c1ffa..bed6c08 100644
+--- a/crates/victory-gpu/src/host/menu.rs
++++ b/crates/victory-gpu/src/host/menu.rs
+@@ -33,7 +33,7 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+ use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+ 
+ use super::font::{colours, glyph};
+-use super::{Host, HostList, transition};
++use super::{transition, Host, HostList};
+ 
+ const GLYPH: (u32, u32) = (5, 7);
+ const CELL: (u32, u32) = (6, 9);
+@@ -83,7 +83,13 @@ const IMPORT_NAME: usize = 56;
+ fn shown_name(name: &str) -> String {
+     name.chars()
+         .map(|c| c.to_ascii_uppercase())
+-        .map(|c| if c.is_ascii() && glyph(c as u8) != glyph(b'#') { c } else { '-' })
++        .map(|c| {
++            if c.is_ascii() && glyph(c as u8) != glyph(b'#') {
++                c
++            } else {
++                '-'
++            }
++        })
+         .take(IMPORT_NAME)
+         .collect()
+ }
+@@ -179,10 +185,16 @@ fn get(var: &str) -> String {
+ /// however the game was started (a script, another launcher), the one `victory play` reads at
+ /// every start, `victory-settings.txt` in `VICTORY_HOME` or `%LOCALAPPDATA%\victory`.
+ fn settings_file() -> Option<std::path::PathBuf> {
+-    let set = |name: &str| std::env::var_os(name).filter(|v| !v.is_empty()).map(std::path::PathBuf::from);
++    let set = |name: &str| {
++        std::env::var_os(name)
++            .filter(|v| !v.is_empty())
++            .map(std::path::PathBuf::from)
++    };
+     set("VICTORY_MENU_FILE")
+         .or_else(|| set("VICTORY_HOME").map(|home| home.join("victory-settings.txt")))
+-        .or_else(|| set("LOCALAPPDATA").map(|base| base.join("victory").join("victory-settings.txt")))
++        .or_else(|| {
++            set("LOCALAPPDATA").map(|base| base.join("victory").join("victory-settings.txt"))
++        })
+ }
+ 
+ /// The first start of a new victory.exe: the seconds it plays before it starts
+@@ -198,7 +210,10 @@ fn settings_file() -> Option<std::path::PathBuf> {
+ const SCENE_DRAWS: u64 = 100;
+ 
+ pub(crate) fn warmup_seconds() -> Option<u64> {
+-    get("VICTORY_WARMUP_RESTART").parse().ok().filter(|s| *s > 0)
++    get("VICTORY_WARMUP_RESTART")
++        .parse()
++        .ok()
++        .filter(|s| *s > 0)
+ }
+ 
+ /// The start's notice lines for the warm-up start ([`warmup_seconds`]).
+@@ -219,7 +234,9 @@ pub(crate) fn warmup_notice(seconds: u64) -> Vec<String> {
+ /// launcher waiting on that pipe.)
+ fn new_console(command_line: &str) -> std::io::Result<()> {
+     use windows_sys::Win32::Foundation::CloseHandle;
+-    use windows_sys::Win32::System::Threading::{CREATE_NEW_CONSOLE, CreateProcessW, PROCESS_INFORMATION, STARTUPINFOW};
++    use windows_sys::Win32::System::Threading::{
++        CreateProcessW, CREATE_NEW_CONSOLE, PROCESS_INFORMATION, STARTUPINFOW,
++    };
+     let mut line: Vec<u16> = command_line.encode_utf16().chain(Some(0)).collect();
+     // SAFETY: plain structs, zero is their empty value.
+     let mut startup: STARTUPINFOW = unsafe { std::mem::zeroed() };
+@@ -262,7 +279,9 @@ fn live(item: &Item) -> bool {
+ /// (`VICTORY_FPS_LINE=0`: not; the menu changes it).
+ fn fps_line_on() -> &'static AtomicBool {
+     static ON: OnceLock<AtomicBool> = OnceLock::new();
+-    ON.get_or_init(|| AtomicBool::new(std::env::var_os("VICTORY_FPS_LINE").is_none_or(|v| v != "0")))
++    ON.get_or_init(|| {
++        AtomicBool::new(std::env::var_os("VICTORY_FPS_LINE").is_none_or(|v| v != "0"))
++    })
+ }
+ 
+ /// That line: the frames rendered a second and, while frame generation shows more, those shown.
+@@ -286,6 +305,9 @@ fn fps_line() -> Option<String> {
+ 
+ /// The index of `value` among the item's values (an unknown value: shown as
+ /// itself, at the end).
++fn fps_overlay_lines() -> Option<Vec<String>> {
++    fps_line().map(|line| vec![line])
++}
+ fn index_of(item: &Item, value: &str) -> Option<usize> {
+     item.values.iter().position(|(v, _)| *v == value)
+ }
+@@ -306,32 +328,70 @@ fn shown_value(item: &Item, value: &str) -> String {
+ fn keys() -> &'static Mutex<Vec<u16>> {
+     static KEYS: OnceLock<Mutex<Vec<u16>>> = OnceLock::new();
+     KEYS.get_or_init(|| {
+-        let _ = std::thread::Builder::new().name("settings menu keys".into()).spawn(|| {
+-            const WATCHED: [u16; 7] = [VK_F1, VK_UP, VK_DOWN, VK_LEFT, VK_RIGHT, VK_RETURN, VK_ESCAPE];
+-            let mut was = [false; WATCHED.len()];
+-            loop {
+-                std::thread::sleep(Duration::from_millis(10));
+-                let mut process = 0;
+-                // SAFETY: plain queries; room for the answer.
+-                unsafe { GetWindowThreadProcessId(GetForegroundWindow(), &mut process) };
+-                let ours = process == std::process::id();
+-                for (i, &vk) in WATCHED.iter().enumerate() {
+-                    // SAFETY: a plain query.
+-                    let down = ours && unsafe { GetAsyncKeyState(i32::from(vk)) } < 0;
+-                    if down && !was[i] {
+-                        keys().lock().unwrap_or_else(|e| e.into_inner()).push(vk);
++        let _ = std::thread::Builder::new()
++            .name("settings menu keys".into())
++            .spawn(|| {
++                const WATCHED: [u16; 7] = [
++                    VK_F1, VK_UP, VK_DOWN, VK_LEFT, VK_RIGHT, VK_RETURN, VK_ESCAPE,
++                ];
++                let mut was = [false; WATCHED.len()];
++                loop {
++                    std::thread::sleep(Duration::from_millis(10));
++                    let mut process = 0;
++                    // SAFETY: plain queries; room for the answer.
++                    unsafe { GetWindowThreadProcessId(GetForegroundWindow(), &mut process) };
++                    let ours = process == std::process::id();
++                    for (i, &vk) in WATCHED.iter().enumerate() {
++                        // SAFETY: a plain query.
++                        let down = ours && unsafe { GetAsyncKeyState(i32::from(vk)) } < 0;
++                        if down && !was[i] {
++                            keys().lock().unwrap_or_else(|e| e.into_inner()).push(vk);
++                        }
++                        was[i] = down;
+                     }
+-                    was[i] = down;
+                 }
+-            }
+-        });
++            });
+         Mutex::new(Vec::new())
+     })
+ }
+ 
++// VICTORY_UI_SCALE accepts a multiplier (0.67) or percentage (67).
++// The default is 1.0 (100%), preserving the original appearance.
++fn ui_scale_percent() -> u32 {
++    static SCALE: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
++
++    *SCALE.get_or_init(|| {
++        let parsed = std::env::var("VICTORY_UI_SCALE")
++            .ok()
++            .and_then(|value| value.trim().parse::<f64>().ok());
++
++        match parsed {
++            Some(value) if value.is_finite() && (0.25..=2.0).contains(&value) => {
++                (value * 100.0).round() as u32
++            }
++            Some(value) if value.is_finite() && (25.0..=200.0).contains(&value) => {
++                value.round() as u32
++            }
++            _ => 100,
++        }
++    })
++}
++
++fn scale_pixels(value: u32) -> u32 {
++    ((u64::from(value) * u64::from(ui_scale_percent()) + 50) / 100).max(1) as u32
++}
++
+ /// The box's size in pixels.
+-const fn size(scale: u32) -> (u32, u32) {
+-    ((COLUMNS * CELL.0 + 2 * RIM) * scale, (LINES * CELL.1 + 2 * RIM) * scale)
++fn source_size(scale: u32) -> (u32, u32) {
++    (
++        (COLUMNS * CELL.0 + 2 * RIM) * scale,
++        (LINES * CELL.1 + 2 * RIM) * scale,
++    )
++}
++
++fn size(scale: u32) -> (u32, u32) {
++    let (width, height) = source_size(scale);
++    (scale_pixels(width), scale_pixels(height))
+ }
+ 
+ fn lit(lines: &[String], x: u32, y: u32) -> bool {
+@@ -341,7 +401,10 @@ fn lit(lines: &[String], x: u32, y: u32) -> bool {
+     if x % CELL.0 >= GLYPH.0 || y % CELL.1 >= GLYPH.1 || x / CELL.0 >= COLUMNS {
+         return false;
+     }
+-    let Some(&c) = lines.get((y / CELL.1) as usize).and_then(|l| l.as_bytes().get((x / CELL.0) as usize)) else {
++    let Some(&c) = lines
++        .get((y / CELL.1) as usize)
++        .and_then(|l| l.as_bytes().get((x / CELL.0) as usize))
++    else {
+         return false;
+     };
+     (glyph(c.to_ascii_uppercase())[(y % CELL.1) as usize] >> (GLYPH.0 - 1 - x % CELL.0)) & 1 != 0
+@@ -349,24 +412,29 @@ fn lit(lines: &[String], x: u32, y: u32) -> bool {
+ 
+ fn painted(lines: &[String], scale: u32, colours: [&[u8]; 2], pitch: usize) -> Vec<u8> {
+     let (width, height) = size(scale);
++    let (source_width, source_height) = source_size(scale);
++    let percent = ui_scale_percent();
+     let bytes = colours[0].len();
++
+     let mut out = vec![0; pitch * height as usize];
+-    for y in 0..height / scale {
+-        let top = pitch * (y * scale) as usize;
+-        for x in 0..width / scale {
+-            let colour = colours[usize::from(lit(lines, x, y))];
+-            for i in 0..scale {
+-                let at = top + (x * scale + i) as usize * bytes;
+-                out[at..at + bytes].copy_from_slice(colour);
+-            }
+-        }
+-        for i in 1..scale as usize {
+-            out.copy_within(top..top + pitch, top + i * pitch);
++
++    for y in 0..height {
++        let source_y =
++            ((u64::from(y) * 100) / u64::from(percent)).min(u64::from(source_height - 1)) as u32;
++
++        for x in 0..width {
++            let source_x =
++                ((u64::from(x) * 100) / u64::from(percent)).min(u64::from(source_width - 1)) as u32;
++
++            let colour = colours[usize::from(lit(lines, source_x / scale, source_y / scale))];
++
++            let at = pitch * y as usize + x as usize * bytes;
++            out[at..at + bytes].copy_from_slice(colour);
+         }
+     }
++
+     out
+ }
+-
+ struct Buffers {
+     format: DXGI_FORMAT,
+     scale: u32,
+@@ -388,15 +456,23 @@ impl Buffers {
+         let (width, height) = size(scale);
+         let pitch = (width * colours(format)?[0].len() as u32).next_multiple_of(256);
+         let bytes = u64::from(pitch) * u64::from(height);
+-        let uploads = (0..UPLOADS).map(|_| host.upload_buffer(bytes)).collect::<Option<Vec<_>>>()?;
+-        let heap = D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() };
++        let uploads = (0..UPLOADS)
++            .map(|_| host.upload_buffer(bytes))
++            .collect::<Option<Vec<_>>>()?;
++        let heap = D3D12_HEAP_PROPERTIES {
++            Type: D3D12_HEAP_TYPE_DEFAULT,
++            ..Default::default()
++        };
+         let desc = D3D12_RESOURCE_DESC {
+             Dimension: D3D12_RESOURCE_DIMENSION_BUFFER,
+             Width: bytes,
+             Height: 1,
+             DepthOrArraySize: 1,
+             MipLevels: 1,
+-            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
++            SampleDesc: DXGI_SAMPLE_DESC {
++                Count: 1,
++                Quality: 0,
++            },
+             Layout: D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
+             ..Default::default()
+         };
+@@ -404,18 +480,42 @@ impl Buffers {
+         // SAFETY: plain creation of a buffer.
+         unsafe {
+             host.device
+-                .CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COMMON, None, &mut card)
++                .CreateCommittedResource(
++                    &heap,
++                    D3D12_HEAP_FLAG_NONE,
++                    &desc,
++                    D3D12_RESOURCE_STATE_COMMON,
++                    None,
++                    &mut card,
++                )
+                 .ok()?;
+         }
+-        Some(Buffers { format, scale, pitch, uploads, card: card?, turn: 0, fresh: false, used: false })
++        Some(Buffers {
++            format,
++            scale,
++            pitch,
++            uploads,
++            card: card?,
++            turn: 0,
++            fresh: false,
++            used: false,
++        })
+     }
+ 
+     fn write(&mut self, lines: &[String]) {
+-        let Some(colours) = colours(self.format) else { return };
++        let Some(colours) = colours(self.format) else {
++            return;
++        };
+         let picture = painted(lines, self.scale, colours, self.pitch as usize);
+         self.turn = (self.turn + 1) % UPLOADS;
+         // SAFETY: a mapped upload buffer of the picture's size, which the card read frames ago.
+-        unsafe { std::ptr::copy_nonoverlapping(picture.as_ptr(), self.uploads[self.turn].1, picture.len()) };
++        unsafe {
++            std::ptr::copy_nonoverlapping(
++                picture.as_ptr(),
++                self.uploads[self.turn].1,
++                picture.len(),
++            )
++        };
+         self.fresh = true;
+     }
+ }
+@@ -430,8 +530,8 @@ pub(super) struct Menu {
+     at: usize,
+     note: String,
+     changed: bool,
+-    /// What the buffer holds: the frame-rate line, or (none) the menu's lines.
+-    painted: Option<String>,
++    /// What the overlay buffer holds: FPS and optional MnK hints, or menu lines.
++    painted: Option<Vec<String>>,
+     buffers: Option<Buffers>,
+     failed: bool,
+     /// The saves in `Saves` that can be imported (read when the menu opens), and the line
+@@ -450,7 +550,19 @@ impl Menu {
+             crate::SETTINGS_MENU_OPEN.store(true, Ordering::Relaxed);
+         }
+         let values: Vec<String> = ITEMS.iter().map(|i| get(i.var)).collect();
+-        Menu { started: values.clone(), values, at: 0, note: String::new(), changed: true, painted: None, buffers: None, failed: false, imports: Vec::new(), import_at: 0, picking: false }
++        Menu {
++            started: values.clone(),
++            values,
++            at: 0,
++            note: String::new(),
++            changed: true,
++            painted: None,
++            buffers: None,
++            failed: false,
++            imports: Vec::new(),
++            import_at: 0,
++            picking: false,
++        }
+     }
+ 
+     fn open() -> bool {
+@@ -462,7 +574,10 @@ impl Menu {
+             return self.pick_lines();
+         }
+         let total = ITEMS.len() + ACTIONS.len();
+-        let first = self.at.saturating_sub(ROWS / 2).min(total.saturating_sub(ROWS));
++        let first = self
++            .at
++            .saturating_sub(ROWS / 2)
++            .min(total.saturating_sub(ROWS));
+         let mut out = vec![
+             "SETTINGS                       F1 OR ESC CLOSES".to_owned(),
+             "UP/DOWN PICK  LEFT/RIGHT CHANGE  ENTER DOES IT".to_owned(),
+@@ -473,7 +588,17 @@ impl Menu {
+             let line = if let Some(item) = ITEMS.get(row) {
+                 let value = &self.values[row];
+                 let shown = shown_value(item, value);
+-                let mark = if *value != self.started[row] { if live(item) { " *LIVE" } else { " *" } } else if live(item) { " LIVE" } else { "" };
++                let mark = if *value != self.started[row] {
++                    if live(item) {
++                        " *LIVE"
++                    } else {
++                        " *"
++                    }
++                } else if live(item) {
++                    " LIVE"
++                } else {
++                    ""
++                };
+                 format!("{cursor} {:<27} < {shown} >{mark}", item.label)
+             } else {
+                 format!("{cursor} {}", ACTIONS[row - ITEMS.len()])
+@@ -501,7 +626,11 @@ impl Menu {
+             [""; 3]
+         };
+         out.extend(about.iter().map(|l| (*l).to_owned()));
+-        out.push(if self.note.is_empty() { "* = CHANGED: APPLIES AT THE NEXT START UNLESS LIVE".to_owned() } else { self.note.clone() });
++        out.push(if self.note.is_empty() {
++            "* = CHANGED: APPLIES AT THE NEXT START UNLESS LIVE".to_owned()
++        } else {
++            self.note.clone()
++        });
+         out.push(REPO.to_owned());
+         out
+     }
+@@ -514,18 +643,33 @@ impl Menu {
+         }
+         let rows = ROWS - (out.len() - 3);
+         let total = self.imports.len() + 1;
+-        let first = self.import_at.saturating_sub(rows / 2).min(total.saturating_sub(rows));
++        let first = self
++            .import_at
++            .saturating_sub(rows / 2)
++            .min(total.saturating_sub(rows));
+         for row in first..(first + rows).min(total) {
+             let cursor = if row == self.import_at { '>' } else { ' ' };
+-            let name = self.imports.get(row).map_or_else(|| PICK_BACK.to_owned(), |n| shown_name(n));
+-            out.push(format!("{cursor} {name}").chars().take(COLUMNS as usize).collect());
++            let name = self
++                .imports
++                .get(row)
++                .map_or_else(|| PICK_BACK.to_owned(), |n| shown_name(n));
++            out.push(
++                format!("{cursor} {name}")
++                    .chars()
++                    .take(COLUMNS as usize)
++                    .collect(),
++            );
+         }
+         while out.len() < 3 + ROWS {
+             out.push(String::new());
+         }
+         out.push(String::new());
+         out.extend(ABOUT_PICK.iter().map(|l| (*l).to_owned()));
+-        out.push(if self.note.is_empty() { format!("{} IN SAVES", self.imports.len()) } else { self.note.clone() });
++        out.push(if self.note.is_empty() {
++            format!("{} IN SAVES", self.imports.len())
++        } else {
++            self.note.clone()
++        });
+         out.push(REPO.to_owned());
+         out
+     }
+@@ -535,7 +679,15 @@ impl Menu {
+         let item = &ITEMS[i];
+         let n = item.values.len() as isize;
+         let now = index_of(item, &self.values[i]).map_or(-1, |x| x as isize);
+-        let next = if now < 0 { if step > 0 { 0 } else { n - 1 } } else { (now + step).rem_euclid(n) };
++        let next = if now < 0 {
++            if step > 0 {
++                0
++            } else {
++                n - 1
++            }
++        } else {
++            (now + step).rem_euclid(n)
++        };
+         self.values[i] = item.values[next as usize].0.to_owned();
+         if live(item) {
+             self.apply_live(i);
+@@ -577,7 +729,10 @@ impl Menu {
+         let mut kept: Vec<(String, String)> = std::fs::read_to_string(&path)
+             .unwrap_or_default()
+             .lines()
+-            .filter_map(|l| l.split_once('=').map(|(k, v)| (k.trim().to_owned(), v.trim().to_owned())))
++            .filter_map(|l| {
++                l.split_once('=')
++                    .map(|(k, v)| (k.trim().to_owned(), v.trim().to_owned()))
++            })
+             .filter(|(k, _)| k.starts_with("VICTORY_"))
+             .collect();
+         for (i, item) in ITEMS.iter().enumerate() {
+@@ -630,14 +785,19 @@ impl Menu {
+             "Start-Sleep 3; {}& '{play}' {args}; if ($LASTEXITCODE) {{ Read-Host 'The start failed (see above). Press Enter to close this window' }}",
+             if preload { "$env:VICTORY_PRELOAD='1'; " } else { "" }
+         );
+-        match new_console(&format!("powershell.exe -NoProfile -ExecutionPolicy Bypass -Command \"{}\"", command.replace('"', "\\\""))) {
++        match new_console(&format!(
++            "powershell.exe -NoProfile -ExecutionPolicy Bypass -Command \"{}\"",
++            command.replace('"', "\\\"")
++        )) {
+             Ok(()) => {
+                 tracing::info!(command, preload, "settings menu: restarting");
+                 // Ended at once: std::process::exit runs the DLLs' unloading, which with
+                 // Streamline loaded did not come back (a windowless leftover process).
+                 // SAFETY: this process, with nothing of its own left to save.
+                 unsafe {
+-                    use windows_sys::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
++                    use windows_sys::Win32::System::Threading::{
++                        GetCurrentProcess, TerminateProcess,
++                    };
+                     TerminateProcess(GetCurrentProcess(), 0);
+                 }
+                 std::process::exit(0);
+@@ -660,7 +820,9 @@ impl Menu {
+         static BEGAN: OnceLock<std::time::Instant> = OnceLock::new();
+         static DONE: AtomicBool = AtomicBool::new(false);
+         static LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+-        let Some(seconds) = warmup_seconds() else { return };
++        let Some(seconds) = warmup_seconds() else {
++            return;
++        };
+         if DONE.load(Ordering::Relaxed) {
+             return;
+         }
+@@ -678,7 +840,10 @@ impl Menu {
+             if let Some(dir) = mark.parent() {
+                 let _ = std::fs::create_dir_all(dir);
+             }
+-            let _ = std::fs::write(&mark, "this victory.exe was warmed up (its first start, then a restart)\r\n");
++            let _ = std::fs::write(
++                &mark,
++                "this victory.exe was warmed up (its first start, then a restart)\r\n",
++            );
+         }
+         tracing::info!(seconds, mark = %mark.display(), "first start of this victory.exe: warmed up; the game starts again");
+         self.restart(false);
+@@ -687,13 +852,18 @@ impl Menu {
+     /// Reads which saves `Saves` holds, keeping the one picked if it is still there.
+     fn read_imports(&mut self) {
+         let picked = self.imports.get(self.import_at).cloned();
+-        self.imports = crate::save_share::share().map(|s| crate::save_share::exports(&s)).unwrap_or_default();
+-        self.import_at = picked.and_then(|p| self.imports.iter().position(|n| *n == p)).unwrap_or(0);
++        self.imports = crate::save_share::share()
++            .map(|s| crate::save_share::exports(&s))
++            .unwrap_or_default();
++        self.import_at = picked
++            .and_then(|p| self.imports.iter().position(|n| *n == p))
++            .unwrap_or(0);
+     }
+ 
+     /// Writes the game's save into a new zip in `Saves`.
+     fn export_save(&mut self) {
+-        let (Some(data), Some(share)) = (crate::save_share::data(), crate::save_share::share()) else {
++        let (Some(data), Some(share)) = (crate::save_share::data(), crate::save_share::share())
++        else {
+             self.note = "SAVE FOLDERS NOT KNOWN IN THIS START".to_owned();
+             return;
+         };
+@@ -718,7 +888,8 @@ impl Menu {
+ 
+     /// Stages the save picked to be put in place at the next start, and starts the game again.
+     fn import_save(&mut self) {
+-        let (Some(data), Some(share)) = (crate::save_share::data(), crate::save_share::share()) else {
++        let (Some(data), Some(share)) = (crate::save_share::data(), crate::save_share::share())
++        else {
+             self.note = "SAVE FOLDERS NOT KNOWN IN THIS START".to_owned();
+             return;
+         };
+@@ -736,7 +907,10 @@ impl Menu {
+             .to_owned();
+             return;
+         }
+-        tracing::info!(name, "settings menu: save import staged; put in place at the next start");
++        tracing::info!(
++            name,
++            "settings menu: save import staged; put in place at the next start"
++        );
+         if std::env::var_os("VICTORY_MENU_PLAY").is_some() {
+             self.restart(false);
+         } else {
+@@ -846,52 +1020,92 @@ impl Menu {
+     }
+ 
+     /// Records the copy of the box onto `back` (in the copy-destination state).
+-    pub(super) fn draw(&mut self, host: &Host, list: &HostList, back: &ID3D12Resource, (width, height): (u32, u32), format: DXGI_FORMAT) {
++    pub(super) fn draw(
++        &mut self,
++        host: &Host,
++        list: &HostList,
++        back: &ID3D12Resource,
++        (width, height): (u32, u32),
++        format: DXGI_FORMAT,
++    ) {
+         if self.failed {
+             return;
+         }
+         // Closed: the frame-rate line in the top left corner, if it is wanted and there is a rate.
+         let open = Self::open();
+-        let line = if open { None } else { fps_line() };
+-        if !open && line.is_none() {
++        let overlay = if open { None } else { fps_overlay_lines() };
++        if !open && overlay.is_none() {
+             return;
+         }
+         // Our own copies are not part of a recorded frame (the recorder is in diagnostics builds).
+         #[cfg(feature = "diagnostics")]
+         let _ours = crate::replay::record::unrecorded();
+         let scale = (height / 540).max(1);
+-        if self.buffers.as_ref().is_none_or(|b| (b.format, b.scale) != (format, scale)) {
++        if self
++            .buffers
++            .as_ref()
++            .is_none_or(|b| (b.format, b.scale) != (format, scale))
++        {
+             std::mem::forget(self.buffers.take());
+             self.buffers = Buffers::new(host, format, scale);
+             self.failed = self.buffers.is_none();
+             self.changed = true;
+         }
+-        if self.painted != line {
+-            self.painted = line.clone();
++        if self.painted != overlay {
++            self.painted = overlay.clone();
+             self.changed = true;
+         }
+-        let lines = if self.changed { Some(line.as_ref().map_or_else(|| self.lines(), |l| vec![l.clone()])) } else { None };
+-        let Some(buffers) = &mut self.buffers else { return };
+-        if let Some(lines) = lines {
++        let draw_lines = if self.changed {
++            Some(
++                overlay
++                    .as_ref()
++                    .map_or_else(|| self.lines(), |lines| lines.clone()),
++            )
++        } else {
++            None
++        };
++        let Some(buffers) = &mut self.buffers else {
++            return;
++        };
++        if let Some(draw_lines) = draw_lines {
+             self.changed = false;
+-            buffers.write(&lines);
++            buffers.write(&draw_lines);
+         }
+-        // The whole box in the middle, or of it the first line's part in the corner.
+-        let (w, h) = match &line {
+-            Some(l) => ((l.len() as u32 * CELL.0 + 2 * RIM) * scale, (CELL.1 + 2 * RIM) * scale),
++        // The menu is centered; FPS and MnK hints stay in the top-left corner.
++        let (w, h) = match &overlay {
++            Some(lines) => {
++                let columns = lines.iter().map(|line| line.len()).max().unwrap_or(0) as u32;
++                let rows = lines.len() as u32;
++                (
++                    scale_pixels((columns * CELL.0 + 2 * RIM) * scale),
++                    scale_pixels((rows * CELL.1 + 2 * RIM) * scale),
++                )
++            }
+             None => size(scale),
+         };
+         let (w, h) = (w.min(width), h.min(height));
+-        let (x, y) = if line.is_some() { (0, 0) } else { ((width - w) / 2, (height - h) / 2) };
++        let (x, y) = if overlay.is_some() {
++            (0, 0)
++        } else {
++            ((width - w) / 2, (height - h) / 2)
++        };
+         let list = &list.list;
+         // SAFETY: an open list and live resources; the box lies within both.
+         unsafe {
+             if std::mem::take(&mut buffers.fresh) {
+                 if std::mem::replace(&mut buffers.used, true) {
+-                    list.ResourceBarrier(&[transition(&buffers.card, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_COPY_DEST)]);
++                    list.ResourceBarrier(&[transition(
++                        &buffers.card,
++                        D3D12_RESOURCE_STATE_COPY_SOURCE,
++                        D3D12_RESOURCE_STATE_COPY_DEST,
++                    )]);
+                 }
+                 list.CopyResource(&buffers.card, &buffers.uploads[buffers.turn].0);
+-                list.ResourceBarrier(&[transition(&buffers.card, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COPY_SOURCE)]);
++                list.ResourceBarrier(&[transition(
++                    &buffers.card,
++                    D3D12_RESOURCE_STATE_COPY_DEST,
++                    D3D12_RESOURCE_STATE_COPY_SOURCE,
++                )]);
+             }
+             let from = D3D12_TEXTURE_COPY_LOCATION {
+                 pResource: std::mem::transmute_copy(&buffers.card),
+@@ -899,16 +1113,31 @@ impl Menu {
+                 Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 {
+                     PlacedFootprint: D3D12_PLACED_SUBRESOURCE_FOOTPRINT {
+                         Offset: 0,
+-                        Footprint: D3D12_SUBRESOURCE_FOOTPRINT { Format: format, Width: size(scale).0, Height: size(scale).1, Depth: 1, RowPitch: buffers.pitch },
++                        Footprint: D3D12_SUBRESOURCE_FOOTPRINT {
++                            Format: format,
++                            Width: size(scale).0,
++                            Height: size(scale).1,
++                            Depth: 1,
++                            RowPitch: buffers.pitch,
++                        },
+                     },
+                 },
+             };
+             let to = D3D12_TEXTURE_COPY_LOCATION {
+                 pResource: std::mem::transmute_copy(back),
+                 Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
+-                Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: 0 },
++                Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 {
++                    SubresourceIndex: 0,
++                },
++            };
++            let part = D3D12_BOX {
++                left: 0,
++                top: 0,
++                front: 0,
++                right: w,
++                bottom: h,
++                back: 1,
+             };
+-            let part = D3D12_BOX { left: 0, top: 0, front: 0, right: w, bottom: h, back: 1 };
+             list.CopyTextureRegion(&to, x, y, 0, &from, Some(&part));
+         }
+     }
+@@ -927,15 +1156,36 @@ mod tests {
+             std::env::remove_var("VICTORY_MENU_FILE");
+             std::env::set_var("VICTORY_HOME", &home);
+         }
+-        let mut menu = Menu { values: ITEMS.iter().map(|_| String::new()).collect(), started: Vec::new(), at: 0, note: String::new(), changed: false, painted: None, buffers: None, failed: false, imports: Vec::new(), import_at: 0, picking: false };
++        let mut menu = Menu {
++            values: ITEMS.iter().map(|_| String::new()).collect(),
++            started: Vec::new(),
++            at: 0,
++            note: String::new(),
++            changed: false,
++            painted: None,
++            buffers: None,
++            failed: false,
++            imports: Vec::new(),
++            import_at: 0,
++            picking: false,
++        };
+         menu.started = menu.values.clone();
+-        let dlss = ITEMS.iter().position(|i| i.var == "VICTORY_MENU_DLSS").expect("in the menu");
++        let dlss = ITEMS
++            .iter()
++            .position(|i| i.var == "VICTORY_MENU_DLSS")
++            .expect("in the menu");
+         menu.change_and_save(dlss, 1);
+-        let text = std::fs::read_to_string(home.join("victory-settings.txt")).expect("saved without a save line");
++        let text = std::fs::read_to_string(home.join("victory-settings.txt"))
++            .expect("saved without a save line");
+         assert!(text.contains("VICTORY_MENU_DLSS=quality"), "{text}");
+         assert_eq!(menu.note, "SAVED. APPLIES WHEN VICTORY.EXE STARTS THE GAME");
+         // Every note fits the box and has its letters.
+-        for note in [menu.note.as_str(), "SAVED. ON NOW", "SAVED. APPLIES AT THE NEXT START", "NO FOLDER FOR THE SETTINGS FILE"] {
++        for note in [
++            menu.note.as_str(),
++            "SAVED. ON NOW",
++            "SAVED. APPLIES AT THE NEXT START",
++            "NO FOLDER FOR THE SETTINGS FILE",
++        ] {
+             assert!(note.len() <= COLUMNS as usize, "{note}");
+             assert!(note.bytes().all(|c| glyph(c) != glyph(b'#')), "{note}");
+         }
+@@ -944,14 +1194,31 @@ mod tests {
+ 
+     #[test]
+     fn every_line_fits_and_every_character_has_a_picture() {
+-        let mut menu = Menu { values: ITEMS.iter().map(|_| String::new()).collect(), started: Vec::new(), at: 0, note: String::new(), changed: false, painted: None, buffers: None, failed: false, imports: Vec::new(), import_at: 0, picking: false };
++        let mut menu = Menu {
++            values: ITEMS.iter().map(|_| String::new()).collect(),
++            started: Vec::new(),
++            at: 0,
++            note: String::new(),
++            changed: false,
++            painted: None,
++            buffers: None,
++            failed: false,
++            imports: Vec::new(),
++            import_at: 0,
++            picking: false,
++        };
+         menu.started = menu.values.clone();
+         for at in 0..ITEMS.len() + ACTIONS.len() {
+             menu.at = at;
+             for line in menu.lines() {
+                 assert!(line.len() <= COLUMNS as usize, "{line}");
+                 for c in line.bytes() {
+-                    assert_ne!(glyph(c.to_ascii_uppercase()), glyph(b'#'), "{line}: {}", c as char);
++                    assert_ne!(
++                        glyph(c.to_ascii_uppercase()),
++                        glyph(b'#'),
++                        "{line}: {}",
++                        c as char
++                    );
+                 }
+             }
+         }
+@@ -959,7 +1226,19 @@ mod tests {
+ 
+     #[test]
+     fn the_link_is_always_right_under_the_note() {
+-        let mut menu = Menu { values: ITEMS.iter().map(|_| String::new()).collect(), started: Vec::new(), at: 0, note: String::new(), changed: false, painted: None, buffers: None, failed: false, imports: Vec::new(), import_at: 0, picking: false };
++        let mut menu = Menu {
++            values: ITEMS.iter().map(|_| String::new()).collect(),
++            started: Vec::new(),
++            at: 0,
++            note: String::new(),
++            changed: false,
++            painted: None,
++            buffers: None,
++            failed: false,
++            imports: Vec::new(),
++            import_at: 0,
++            picking: false,
++        };
+         menu.started = menu.values.clone();
+         for note in ["", "SAVED"] {
+             menu.note = note.to_owned();
+@@ -968,7 +1247,11 @@ mod tests {
+                 let lines = menu.lines();
+                 assert_eq!(lines.len(), LINES as usize);
+                 let n = lines.len();
+-                assert!(lines[n - 2].starts_with("* = CHANGED") || lines[n - 2] == note, "{}", lines[n - 2]);
++                assert!(
++                    lines[n - 2].starts_with("* = CHANGED") || lines[n - 2] == note,
++                    "{}",
++                    lines[n - 2]
++                );
+                 assert_eq!(lines[n - 1], REPO);
+                 // What a preload costs, and what MFG Unlocker is, is said while it is picked, and only then.
+                 let about = &lines[n - 5..n - 2];
+@@ -989,30 +1272,62 @@ mod tests {
+         assert!(CONFIRM_PRELOAD.len() <= COLUMNS as usize);
+         assert_eq!(ACTIONS[EXPORT], "EXPORT SAVE (TO SAVES IN THE GAME FOLDER)");
+         assert_eq!(ACTIONS[IMPORT], "IMPORT SAVE (PICK FROM SAVES)");
+-        let pick = [PICK_TITLE, PICK_HELP, PICK_NONE, PICK_BACK, CONFIRM_IMPORT, "IMPORT FAILED: THAT ZIP IS DAMAGED OR NOT A SAVE"];
+-        for line in ABOUT_EXPORT.iter().chain(&ABOUT_IMPORT).chain(&ABOUT_PICK).chain(&pick) {
++        let pick = [
++            PICK_TITLE,
++            PICK_HELP,
++            PICK_NONE,
++            PICK_BACK,
++            CONFIRM_IMPORT,
++            "IMPORT FAILED: THAT ZIP IS DAMAGED OR NOT A SAVE",
++        ];
++        for line in ABOUT_EXPORT
++            .iter()
++            .chain(&ABOUT_IMPORT)
++            .chain(&ABOUT_PICK)
++            .chain(&pick)
++        {
+             assert!(line.len() <= COLUMNS as usize, "{line}");
+             assert!(line.bytes().all(|c| glyph(c) != glyph(b'#')), "{line}");
+         }
+         assert!(ABOUT_MFG.iter().all(|l| l.len() <= COLUMNS as usize));
+         for line in ABOUT_NO_DLSS {
+-            assert!(line.len() <= COLUMNS as usize && line.bytes().all(|c| glyph(c) != glyph(b'#')), "{line}");
++            assert!(
++                line.len() <= COLUMNS as usize && line.bytes().all(|c| glyph(c) != glyph(b'#')),
++                "{line}"
++            );
+         }
+         // DLSS picked on where NVIDIA's files are missing (no VICTORY_STREAMLINE_DIR in tests): said so.
+-        let dlss = ITEMS.iter().position(|i| i.var == DLSS).expect("in the menu");
++        let dlss = ITEMS
++            .iter()
++            .position(|i| i.var == DLSS)
++            .expect("in the menu");
+         menu.at = dlss;
+         menu.values[dlss] = "quality".to_owned();
+         let lines = menu.lines();
+         assert_eq!(&lines[lines.len() - 5..lines.len() - 2], ABOUT_NO_DLSS);
+         menu.values[dlss] = "off".to_owned();
+         let lines = menu.lines();
+-        assert!(lines[lines.len() - 5..lines.len() - 2].iter().all(String::is_empty));
++        assert!(lines[lines.len() - 5..lines.len() - 2]
++            .iter()
++            .all(String::is_empty));
+         assert_eq!(ITEMS.iter().filter(|i| i.var == MFG).count(), 1);
+     }
+ 
+     #[test]
+     fn values_cycle_both_ways() {
+-        let mut menu = Menu { values: ITEMS.iter().map(|i| i.values[0].0.to_owned()).collect(), started: Vec::new(), at: 0, note: String::new(), changed: false, painted: None, buffers: None, failed: false, imports: Vec::new(), import_at: 0, picking: false };
++        let mut menu = Menu {
++            values: ITEMS.iter().map(|i| i.values[0].0.to_owned()).collect(),
++            started: Vec::new(),
++            at: 0,
++            note: String::new(),
++            changed: false,
++            painted: None,
++            buffers: None,
++            failed: false,
++            imports: Vec::new(),
++            import_at: 0,
++            picking: false,
++        };
+         menu.started = menu.values.clone();
+         let n = ITEMS[0].values.len();
+         for _ in 0..n {
+@@ -1025,8 +1340,23 @@ mod tests {
+ 
+     #[test]
+     fn a_shared_save_name_is_shown_in_letters_the_menu_has() {
+-        let names = vec!["save 2026-11-27 23-45-10.zip".to_owned(), "Jason's boat ~ 100% [\u{e9}] and a very long name that goes on and on.zip".to_owned()];
+-        let mut menu = Menu { values: ITEMS.iter().map(|_| String::new()).collect(), started: Vec::new(), at: ITEMS.len() + IMPORT, note: String::new(), changed: false, painted: None, buffers: None, failed: false, imports: names, import_at: 0, picking: true };
++        let names = vec![
++            "save 2026-11-27 23-45-10.zip".to_owned(),
++            "Jason's boat ~ 100% [\u{e9}] and a very long name that goes on and on.zip".to_owned(),
++        ];
++        let mut menu = Menu {
++            values: ITEMS.iter().map(|_| String::new()).collect(),
++            started: Vec::new(),
++            at: ITEMS.len() + IMPORT,
++            note: String::new(),
++            changed: false,
++            painted: None,
++            buffers: None,
++            failed: false,
++            imports: names,
++            import_at: 0,
++            picking: true,
++        };
+         menu.started = menu.values.clone();
+         let check = |menu: &Menu| {
+             let lines = menu.lines();
+@@ -1035,13 +1365,23 @@ mod tests {
+             assert_eq!(&lines[lines.len() - 5..lines.len() - 2], ABOUT_PICK);
+             for line in &lines {
+                 assert!(line.len() <= COLUMNS as usize, "{line}");
+-                assert!(line.bytes().all(|c| glyph(c.to_ascii_uppercase()) != glyph(b'#')), "{line}");
++                assert!(
++                    line.bytes()
++                        .all(|c| glyph(c.to_ascii_uppercase()) != glyph(b'#')),
++                    "{line}"
++                );
+             }
+             lines
+         };
+         let lines = check(&menu);
+-        assert!(lines.iter().any(|l| l == "> SAVE 2026-11-27 23-45-10.ZIP"), "{lines:?}");
+-        assert!(lines.iter().any(|l| l == &format!("  {PICK_BACK}")), "{lines:?}");
++        assert!(
++            lines.iter().any(|l| l == "> SAVE 2026-11-27 23-45-10.ZIP"),
++            "{lines:?}"
++        );
++        assert!(
++            lines.iter().any(|l| l == &format!("  {PICK_BACK}")),
++            "{lines:?}"
++        );
+         menu.import_at = 1;
+         check(&menu);
+         menu.import_at = 2;
+@@ -1051,7 +1391,11 @@ mod tests {
+         for at in [0, 25, 49, 50] {
+             menu.import_at = at;
+             let lines = check(&menu);
+-            let picked = if at == 50 { format!("> {PICK_BACK}") } else { format!("> SAVE {at}.ZIP") };
++            let picked = if at == 50 {
++                format!("> {PICK_BACK}")
++            } else {
++                format!("> SAVE {at}.ZIP")
++            };
+             assert!(lines.contains(&picked), "{at}: {lines:?}");
+         }
+         menu.imports.clear();
+diff --git a/crates/victory-gpu/src/lib.rs b/crates/victory-gpu/src/lib.rs
+index b60d28f..7a3d920 100644
+--- a/crates/victory-gpu/src/lib.rs
++++ b/crates/victory-gpu/src/lib.rs
+@@ -141,3 +141,42 @@ pub use watch::{
+     title_memory_reading, title_memory_remapped, title_memory_remapping, title_memory_splitting, title_memory_unmapping,
+     title_memory_written, use_lazy_views, use_soft_views, writing as kernel_will_write,
+ };
++
++
++// Agility SDK exports for this crate's GPU test executable.
++#[cfg(all(test, agility_runtime))]
++const fn parse_agility_sdk_version(version: &str) -> u32 {
++    let bytes = version.as_bytes();
++    let mut index = 0;
++    let mut result = 0u32;
++
++    while index < bytes.len() {
++        let digit = bytes[index];
++
++        if digit < b'0' || digit > b'9' {
++            return 0;
++        }
++
++        result = result * 10 + (digit - b'0') as u32;
++        index += 1;
++    }
++
++    result
++}
++
++#[cfg(all(test, agility_runtime))]
++#[unsafe(no_mangle)]
++#[allow(non_upper_case_globals)]
++pub static D3D12SDKVersion: u32 =
++    parse_agility_sdk_version(env!("VICTORY_AGILITY_SDK_VERSION"));
++
++#[cfg(all(test, agility_runtime))]
++#[unsafe(no_mangle)]
++#[allow(non_upper_case_globals)]
++pub static D3D12SDKPath: &[u8; 10] = b"..\\D3D12\\\0";
++
++#[cfg(all(test, agility_runtime, target_env = "msvc"))]
++#[used]
++#[unsafe(link_section = ".drectve")]
++static D3D12_SDK_EXPORTS: [u8; 56] =
++    *b" /EXPORT:D3D12SDKVersion,DATA /EXPORT:D3D12SDKPath,DATA ";
+\ No newline at end of file
+diff --git a/crates/victory-gpu/src/pipeline.rs b/crates/victory-gpu/src/pipeline.rs
+index f8cd628..80cd629 100644
+--- a/crates/victory-gpu/src/pipeline.rs
++++ b/crates/victory-gpu/src/pipeline.rs
+@@ -235,6 +235,202 @@ fn translate(container: &[u8]) -> Result<Translated, String> {
+     })
+ }
+ 
++#[cfg(windows)]
++struct LinkedPair {
++    mesh: Arc<Shader>,
++    pixel: Option<Arc<Shader>>,
++}
++
++#[cfg(windows)]
++type LinkedKey = ([u8; 32], Option<[u8; 32]>);
++
++/// Reuse original resource metadata only when the linked shader has exactly
++/// the same host bindings. Output signatures and DXIL are allowed to differ.
++#[cfg(windows)]
++fn linked_metadata(
++    original: &Shader,
++    host: victory_shader::emit::HostShader,
++) -> Result<Translated, String> {
++    let source = original
++        .translated()
++        .ok_or_else(|| "original shader did not translate".to_owned())?;
++
++    let mut expected = source.host.clone();
++    expected.dxil.clear();
++
++    let mut actual = host.clone();
++    actual.dxil.clear();
++
++    if expected != actual {
++        return Err(format!(
++            "linked shader binding metadata differs from standalone shader {}",
++            original.hash
++        ));
++    }
++
++    let used = source.used.clone();
++    let tables = crate::draw::TablePlan::new(&used, &host.root_indexed_views);
++
++    Ok(Translated {
++        host,
++        threads: source.threads,
++        used,
++        tables,
++        stores: source.stores,
++        stores_by_address: source.stores_by_address,
++        // UNKNOWN: ASKED must not be copied because the pending worker
++        // updates the original Shader's OnceLock, not this linked one.
++        picks: std::sync::atomic::AtomicU8::new(0),
++    })
++}
++
++#[cfg(windows)]
++fn linked_shader(original: &Shader, translated: Translated) -> Arc<Shader> {
++    let container_bytes = original.container.len() as u64;
++    let host_bytes = translated.host.dxil.len() as u64;
++
++    let cell = OnceLock::new();
++    let _ = cell.set(Some(translated));
++
++    // Linked shaders are mesh/pixel only. Ambient roles are compute-only.
++    let shader = Arc::new(Shader {
++        stage: original.stage,
++        hash: original.hash.clone(),
++        // Keep the real console container: picked.rs reparses it asynchronously.
++        container: original.container.clone(),
++        ambient: None,
++        translated: cell,
++    });
++
++    KEPT[0].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
++    KEPT[1].fetch_add(container_bytes, std::sync::atomic::Ordering::Relaxed);
++    KEPT[2].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
++    KEPT[3].fetch_add(host_bytes, std::sync::atomic::Ordering::Relaxed);
++
++    shader
++}
++
++/// Translate an over-budget mesh shader together with its pixel shader.
++#[cfg(windows)]
++pub(crate) fn translate_linked(
++    ms: &Shader,
++    ps: Option<&Shader>,
++) -> Option<(Arc<Shader>, Option<Arc<Shader>>)> {
++    static LINKED: Mutex<Option<HashMap<LinkedKey, Option<LinkedPair>>>> =
++        Mutex::new(None);
++
++    let key: LinkedKey = (
++        *blake3::hash(&ms.container).as_bytes(),
++        ps.map(|p| *blake3::hash(&p.container).as_bytes()),
++    );
++
++    if let Some(hit) = LINKED
++        .lock()
++        .unwrap_or_else(|e| e.into_inner())
++        .as_ref()
++        .and_then(|map| map.get(&key))
++    {
++        return hit
++            .as_ref()
++            .map(|pair| (pair.mesh.clone(), pair.pixel.clone()));
++    }
++
++    let build = || -> Result<LinkedPair, String> {
++        if ms.stage != "mesh" {
++            return Err("linked source is not a mesh shader".to_owned());
++        }
++
++        if let Some(ps) = ps {
++            if ps.stage != "pixel" {
++                return Err("linked source is not a pixel shader".to_owned());
++            }
++        }
++
++        // Ensure standalone metadata exists before comparing linked bindings.
++        let _ = ms
++            .translated()
++            .ok_or_else(|| "standalone mesh translation failed".to_owned())?;
++
++        if let Some(ps) = ps {
++            let _ = ps
++                .translated()
++                .ok_or_else(|| "standalone pixel translation failed".to_owned())?;
++        }
++
++        let (mesh_host, pixel_host) =
++            victory_shader::emit::translate_linked(
++                &ms.container,
++                ps.map(|p| p.container.as_slice()),
++            )
++            .map_err(|e| e.to_string())?;
++
++        let bytes = victory_shader::emit::mesh_output_bytes(&mesh_host.dxil)
++            .ok_or_else(|| "linked mesh output size could not be measured".to_owned())?;
++
++        if bytes > victory_shader::emit::MESH_OUTPUT_LIMIT {
++            return Err(format!(
++                "linked mesh output still exceeds 32 KiB: {bytes} bytes"
++            ));
++        }
++
++        // Linked translations bypass host_shader(), so run the same DXIL gate.
++        crate::shader_cache::validate_host_shader(&mesh_host.dxil)?;
++
++        if let Some(pixel_host) = pixel_host.as_ref() {
++            crate::shader_cache::validate_host_shader(&pixel_host.dxil)?;
++        }
++
++        let mesh_metadata = linked_metadata(ms, mesh_host)?;
++        let mesh = linked_shader(ms, mesh_metadata);
++
++        let pixel = match (ps, pixel_host) {
++            (Some(original), Some(host)) => {
++                let metadata = linked_metadata(original, host)?;
++                Some(linked_shader(original, metadata))
++            }
++            (None, None) => None,
++            _ => {
++                return Err(
++                    "linked emitter returned an inconsistent mesh/pixel pair".to_owned()
++                );
++            }
++        };
++
++        tracing::info!(
++            mesh = %ms.hash,
++            pixel = ps.map_or("none", |p| p.hash.as_str()),
++            bytes,
++            "mesh and pixel linked under 32 KiB output budget"
++        );
++
++        Ok(LinkedPair { mesh, pixel })
++    };
++
++    let result = match build() {
++        Ok(pair) => Some(pair),
++        Err(error) => {
++            tracing::warn!(
++                mesh = %ms.hash,
++                pixel = ps.map_or("none", |p| p.hash.as_str()),
++                error = %error,
++                "linked mesh/pixel translation failed"
++            );
++            None
++        }
++    };
++
++    let output = result
++        .as_ref()
++        .map(|pair| (pair.mesh.clone(), pair.pixel.clone()));
++
++    LINKED
++        .lock()
++        .unwrap_or_else(|e| e.into_inner())
++        .get_or_insert_with(HashMap::new)
++        .insert(key, result);
++
++    output
++}
+ /// The compute pipelines of the console's ray-tracing structure builder
+ /// (`XboxBvhBuilder.dll`; its programs are the ones with a spilled
+ /// user-data table) run **all or none**. Its stages feed each other
+diff --git a/crates/victory-gpu/src/pipeline/host.rs b/crates/victory-gpu/src/pipeline/host.rs
+index d5343c8..343f26b 100644
+--- a/crates/victory-gpu/src/pipeline/host.rs
++++ b/crates/victory-gpu/src/pipeline/host.rs
+@@ -452,6 +452,58 @@ impl HostPipeline {
+         for (s, _) in &stages {
+             s.translated()?;
+         }
++
++        // Standalone mesh output must fit D3D12's 32 KiB limit.
++        // Otherwise use only the linked translation; do not submit the
++        // oversized standalone mesh shader if linking fails.
++        let linked = if let Some(ms) = mesh {
++            let bytes = match victory_shader::emit::mesh_output_bytes(
++                &ms.translated()?.host.dxil,
++            ) {
++                Some(bytes) => bytes,
++                None => {
++                    tracing::warn!(
++                        mesh = %ms.hash,
++                        "cannot measure standalone mesh output size; pipeline refused"
++                    );
++                    return refuse(
++                        "could not measure mesh shader output size",
++                        shaders,
++                    );
++                }
++            };
++
++            if bytes > victory_shader::emit::MESH_OUTPUT_LIMIT {
++                match super::translate_linked(ms, find("pixel").map(Arc::as_ref)) {
++                    Some(pair) => Some(pair),
++                    None => {
++                        return refuse(
++                            "mesh output exceeds 32 KiB and linked translation failed",
++                            shaders,
++                        );
++                    }
++                }
++            } else {
++                None
++            }
++        } else {
++            None
++        };
++
++        let stages: Vec<(&Arc<Shader>, D3D12_SHADER_VISIBILITY)> = match &linked {
++            Some((linked_mesh, linked_pixel)) => {
++                let mut linked_stages =
++                    vec![(linked_mesh, D3D12_SHADER_VISIBILITY_MESH)];
++
++                if let Some(pixel) = linked_pixel.as_ref() {
++                    linked_stages.push((pixel, D3D12_SHADER_VISIBILITY_PIXEL));
++                }
++
++                linked_stages
++            }
++            None => stages,
++        };
++
+         let host = host()?;
+ 
+         let mut options = D3D12_FEATURE_DATA_D3D12_OPTIONS19::default();
+@@ -624,8 +676,21 @@ impl HostPipeline {
+                 &name,
+                 // SAFETY: the description points at live data.
+                 |library, name| unsafe { library.LoadComputePipeline(name, &desc) },
+-                // SAFETY: as above.
+-                || unsafe { host.device.CreateComputePipelineState(&desc) },
++                || {
++                    static COMPUTE_PSO_LOCK: std::sync::Mutex<()> =
++                        std::sync::Mutex::new(());
++                    let _guard = COMPUTE_PSO_LOCK.lock().unwrap_or_else(|e| e.into_inner());
++                    tracing::info!(
++                        shaders = ?shaders,
++                        compute_dxil_bytes = desc.CS.BytecodeLength,
++                        root_signature_bytes = root_blob.len(),
++                        "calling CreateComputePipelineState"
++                    );
++                    // SAFETY: as above.
++                    let result = unsafe { host.device.CreateComputePipelineState(&desc) };
++                    tracing::info!(shaders = ?shaders, success = result.is_ok(), "CreateComputePipelineState returned");
++                    result
++                },
+             );
+             let pso = match made {
+                 Ok(pso) => pso,
+diff --git a/crates/victory-gpu/src/shader_cache.rs b/crates/victory-gpu/src/shader_cache.rs
+index 39687d8..8a48ef5 100644
+--- a/crates/victory-gpu/src/shader_cache.rs
++++ b/crates/victory-gpu/src/shader_cache.rs
+@@ -9,11 +9,13 @@
+ //! must be added to `encode` and `decode` too (entries of older builds
+ //! are ignored anyway).
+ 
++use std::cell::RefCell;
+ use std::path::PathBuf;
+ use std::sync::OnceLock;
+ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+ 
+ use victory_pipeline::{Cache, Converter};
++use victory_shader::emit::validator::{Validator, first_specific_line};
+ use victory_shader::emit::{HostShader, StaticSampler, UserData};
+ use victory_shader::resource::RootIndexedView;
+ use victory_shader::{HwStage, RootType};
+@@ -22,6 +24,95 @@ static CACHE: OnceLock<Cache> = OnceLock::new();
+ static HITS: AtomicU64 = AtomicU64::new(0);
+ static MISSES: AtomicU64 = AtomicU64::new(0);
+ 
++/// The DXIL validation gate is deliberately opt-in: it loads Microsoft's
++/// `dxil.dll` into the game process and drops shaders the validator rejects.
++const REJECTED_PREFIX: &str = "the DXIL validator rejects it: ";
++const REASON_CHARS: usize = 200;
++
++enum ValidatorState {
++    Untried,
++    Ready(Validator),
++    Unavailable,
++}
++
++thread_local! {
++    /// `Validator` is `Send` but not `Sync`; keep one instance per pipeline
++    /// worker so validation does not serialize all workers behind one lock.
++    static VALIDATOR: RefCell<ValidatorState> = RefCell::new(ValidatorState::Untried);
++}
++
++/// Resolve the validator only when explicitly enabled. A missing DLL leaves
++/// translation ungated, but emits one warning rather than failing the title.
++fn validator_path() -> Option<PathBuf> {
++    static PATH: OnceLock<Option<PathBuf>> = OnceLock::new();
++    PATH.get_or_init(|| {
++        if !crate::switch::on("VICTORY_VALIDATE") {
++            return None;
++        }
++        let path = Validator::default_path();
++        if path.is_none() {
++            warn_ungated("no dxil.dll found (set VICTORY_DXIL)");
++        }
++        path
++    })
++    .clone()
++}
++
++fn warn_ungated(why: &str) {
++    static WARNED: OnceLock<()> = OnceLock::new();
++    WARNED.get_or_init(|| {
++        tracing::warn!(
++            why,
++            "VICTORY_VALIDATE is on but translated shaders are not validated"
++        );
++    });
++}
++
++/// Validate a copy of the translated DXIL. This runs after the on-disk
++/// shader cache is read, so cached translations are gated too. A rejection
++/// is returned as the existing shader-translation error path, which drops
++/// pipelines using that shader before D3D12 sees the DXIL.
++pub(crate) fn validate_host_shader(dxil: &[u8]) -> Result<(), String> {
++    let Some(path) = validator_path() else {
++        return Ok(());
++    };
++
++    VALIDATOR.with(|cell| {
++        let mut state = cell.borrow_mut();
++        if matches!(&*state, ValidatorState::Untried) {
++            *state = match Validator::load(Some(&path)) {
++                Ok(validator) => {
++                    static ANNOUNCED: OnceLock<()> = OnceLock::new();
++                    ANNOUNCED.get_or_init(|| {
++                        tracing::info!(path = %path.display(), "DXIL validator loaded for runtime shader gate");
++                    });
++                    ValidatorState::Ready(validator)
++                },
++                Err(error) => {
++                    warn_ungated(&error);
++                    ValidatorState::Unavailable
++                }
++            };
++        }
++
++        match &mut *state {
++            ValidatorState::Ready(validator) => {
++                let mut copy = dxil.to_vec();
++                validator
++                    .validate(&mut copy)
++                    .map_err(|text| {
++                        let reason: String = first_specific_line(&text)
++                            .chars()
++                            .take(REASON_CHARS)
++                            .collect();
++                        format!("{REJECTED_PREFIX}{reason}")
++                    })
++            }
++            ValidatorState::Untried | ValidatorState::Unavailable => Ok(()),
++        }
++    })
++}
++
+ /// Keeps translated shaders in `dir` from now on.
+ pub fn use_shader_cache(dir: PathBuf) {
+     #[cfg(windows)]
+@@ -136,6 +227,9 @@ pub(crate) fn host_shader(container: &[u8]) -> Result<HostShader, String> {
+         Some(cache) => cached(cache, &build(), container, translate),
+         None => translate(container),
+     }?;
++    // Validate after reading the shader cache: old cached DXIL must pass the
++    // same gate as a fresh translation before any host pipeline can use it.
++    validate_host_shader(&shader.dxil)?;
+     // Its static samplers into the list every process makes them from.
+     #[cfg(windows)]
+     crate::pipeline::samplers::know(&shader.static_samplers);
+diff --git a/crates/victory-gpu/src/streamline.rs b/crates/victory-gpu/src/streamline.rs
+index 1eef67a..e863e2d 100644
+--- a/crates/victory-gpu/src/streamline.rs
++++ b/crates/victory-gpu/src/streamline.rs
+@@ -83,6 +83,8 @@ pub struct Asked {
+     /// Generation does not run ([`fsr`]), from `fidelityfx_dir`
+     /// (`VICTORY_FIDELITYFX_DIR`).
+     pub fsr_framegen: bool,
++    /// AMD FidelityFX SDK 4.1.2 upscaling (`VICTORY_FSR4=1`).
++    pub fsr4_upscaler: bool,
+     pub fidelityfx_dir: PathBuf,
+     /// The Series S profile (the caller sets it; from the environment,
+     /// `VICTORY_MENU_CONSOLE=series-s`). Without DLSS the title's own
+@@ -98,6 +100,10 @@ impl Asked {
+         let on = |name: &str| var(name).is_some_and(|v| v.trim() == "1");
+         let framegen = on("VICTORY_FRAMEGEN");
+         let fsr_framegen = fsr::asked_from_env();
++        let fsr4_upscaler = on("VICTORY_FSR4");
++        if fsr4_upscaler && (on("VICTORY_DLSS") || framegen || fsr_framegen) {
++            return Err("VICTORY_FSR4=1 cannot be combined with VICTORY_DLSS, VICTORY_FRAMEGEN or VICTORY_FSR_FRAMEGEN".into());
++        }
+         let mode = match var("VICTORY_DLSS_MODE") {
+             Some(name) => Mode::from_name(&name).ok_or_else(|| {
+                 format!("VICTORY_DLSS_MODE={name}: not one of dlaa, quality, balanced, performance, ultraperformance")
+@@ -124,6 +130,7 @@ impl Asked {
+             hudless: var("VICTORY_FRAMEGEN_HUDLESS").is_none_or(|v| v.trim() != "0"),
+             present_hook: on("VICTORY_STREAMLINE_PRESENT"),
+             fsr_framegen,
++            fsr4_upscaler,
+             fidelityfx_dir: fsr::dir_from_env(),
+             series_s: var("VICTORY_MENU_CONSOLE").is_some_and(|c| c.trim() == "series-s"),
+         })
+@@ -143,6 +150,8 @@ pub struct Available {
+     /// AMD's DLLs for FSR 3 frame generation are in (it runs if DLSS Frame
+     /// Generation does not).
+     pub fsr_framegen: bool,
++    /// AMD FidelityFX SDK 4.1.2 upscaler DLLs loaded.
++    pub fsr4_upscaler: bool,
+ }
+ 
+ /// One upscaling the title asked for: a FidelityFX `ffxDispatch` of an
+@@ -160,6 +169,14 @@ pub struct Upscale {
+     pub camera: plan::Camera,
+     pub pre_exposure: f32,
+     pub frame_ms: f32,
++    /// Whether the effect's additional sharpening pass is enabled.
++    pub enable_sharpening: bool,
++    /// Additional sharpening amount, in the SDK's 0..=1 range.
++    pub sharpness: f32,
++    /// Scale from view-space units to metres.
++    pub view_space_to_meters_factor: f32,
++    /// FFX dispatch-specific flags (distinct from context creation flags).
++    pub dispatch_flags: u32,
+ }
+ 
+ // SAFETY: pointers to title objects that live until the list has run (the
+@@ -192,6 +209,7 @@ macro_rules! once {
+ }
+ 
+ pub(crate) mod fsr;
++pub mod fsr4;
+ 
+ struct Library(windows_sys::Win32::Foundation::HMODULE);
+ 
+@@ -396,6 +414,7 @@ pub fn init(asked: &Asked) -> Available {
+         );
+     }
+     let fsr_framegen = asked.fsr_framegen && !fsr_needs_dlss && fsr::init(&asked.fidelityfx_dir);
++    let fsr4_upscaler = asked.fsr4_upscaler && fsr4::init(&asked.fidelityfx_dir);
+     let _ = FACTS.set(Facts {
+         adapter: default_adapter().map(|a| a.0).unwrap_or_default(),
+         no_dlss,
+@@ -406,7 +425,7 @@ pub fn init(asked: &Asked) -> Available {
+         fsr_loaded: fsr_framegen,
+         fsr_needs_dlss,
+     });
+-    Available { fsr_framegen, ..available }
++    Available { fsr_framegen, fsr4_upscaler, ..available }
+ }
+ 
+ /// What the start found out about frame generation on this card ([`notice`]).
+@@ -593,7 +612,7 @@ fn load_and_init(asked: &Asked, require_line: bool) -> Result<Available, String>
+         "Streamline loaded (manual hooking, no downloads)"
+     );
+     let _ = PLAN.set(Plan { asked: asked.clone(), dlss, framegen });
+-    Ok(Available { dlss, framegen, fsr_framegen: false })
++    Ok(Available { dlss, framegen, fsr_framegen: false, fsr4_upscaler: false })
+ }
+ 
+ /// Logs whether a feature is supported, with its requirements; whether it is.
+@@ -862,7 +881,7 @@ fn load(path: &Path) -> Result<Sl, String> {
+ /// Whether the title's FidelityFX calls are to be served (DLSS or frame
+ /// generation is on): `victory_hle` then puts its own in front of them.
+ pub fn serving() -> bool {
+-    PLAN.get().is_some_and(|p| p.dlss || p.framegen) || fsr::noting()
++    PLAN.get().is_some_and(|p| p.dlss || p.framegen) || fsr::noting() || fsr4::serving()
+ }
+ 
+ /// Whether DLSS is to take the title's upscale dispatches (`VICTORY_DLSS=1`
+diff --git a/crates/victory-gpu/src/streamline/fsr.rs b/crates/victory-gpu/src/streamline/fsr.rs
+index 4cc7bdb..a4d913c 100644
+--- a/crates/victory-gpu/src/streamline/fsr.rs
++++ b/crates/victory-gpu/src/streamline/fsr.rs
+@@ -133,18 +133,18 @@ struct ResourceDescription {
+ 
+ #[repr(C)]
+ #[derive(Clone, Copy)]
+-struct Resource {
++pub(super) struct Resource {
+     resource: *mut c_void,
+     description: ResourceDescription,
+     state: u32,
+ }
+ 
+ impl Resource {
+-    const NONE: Resource =
++    pub(super) const NONE: Resource =
+         Resource { resource: std::ptr::null_mut(), description: ResourceDescription { kind: 0, format: 0, width: 0, height: 0, depth: 0, mip_count: 0, flags: 0, usage: 0 }, state: STATE_COMMON };
+ 
+     /// `ffxApiGetResourceDX12` of a 2D texture in D3D12 state `state`.
+-    fn texture(texture: &ID3D12Resource, state: u32) -> Resource {
++    pub(super) fn texture(texture: &ID3D12Resource, state: u32) -> Resource {
+         // SAFETY: a live resource.
+         let desc = unsafe { texture.GetDesc() };
+         let usage = match desc.Format {
+diff --git a/crates/victory-hle/src/modules/fidelityfx.rs b/crates/victory-hle/src/modules/fidelityfx.rs
+index fd89a79..4ecfb7f 100644
+--- a/crates/victory-hle/src/modules/fidelityfx.rs
++++ b/crates/victory-hle/src/modules/fidelityfx.rs
+@@ -195,6 +195,60 @@ fn shipping_sizes(render: [u32; 2], output: [u32; 2]) -> Option<([u32; 2], [u32;
+ }
+ 
+ extern "C" fn ffxCreateContext(context: *mut *mut c_void, desc: *mut Header, memory: *const c_void) -> u32 {
++    let observed_kind = if desc.is_null() { None } else { Some(unsafe { (*desc).kind }) };
++    tracing::info!(
++        kind = ?observed_kind,
++        output_context_is_null = context.is_null(),
++        fsr4_serving = streamline::fsr4::serving(),
++        "FidelityFX: ffxCreateContext entered"
++    );
++    // FSR4 uses the PC SDK and the host D3D12 device. Never create an Xbox
++    // context for a PC FSR4 upscaler descriptor.
++    if !desc.is_null()
++        && unsafe { (*desc).kind } == CREATE_UPSCALE
++        && streamline::fsr4::serving()
++    {
++        if context.is_null() {
++            return PARAMETER;
++        }
++        // SAFETY: CREATE_UPSCALE identifies this descriptor layout.
++        let asked = unsafe { desc.cast::<CreateUpscale>().read() };
++        tracing::info!(
++            flags = asked.flags,
++            max_render = ?asked.max_render,
++            max_output = ?asked.max_output,
++            "FidelityFX: routing create to PC/DX12 FSR4"
++        );
++        return match streamline::fsr4::create_context(
++            asked.flags,
++            asked.max_render,
++            asked.max_output,
++            asked.message,
++        ) {
++            Ok(handle) => {
++                // SAFETY: caller provided the output context pointer.
++                unsafe { *context = handle as *mut c_void };
++                contexts(|c| c.insert(handle, Created {
++                    flags: asked.flags,
++                    max_render: asked.max_render,
++                    max_output: asked.max_output,
++                    clamped: false,
++                }));
++                tracing::info!(
++                    context = format_args!("{handle:#x}"),
++                    max_render = ?asked.max_render,
++                    max_output = ?asked.max_output,
++                    "FidelityFX: created PC/DX12 FSR4 context"
++                );
++                OK
++            }
++            Err(code) => {
++                tracing::error!(code, "FidelityFX: PC/DX12 FSR4 context creation failed");
++                code
++            }
++        };
++    }
++
+     let Some(create) = original(0) else { return PARAMETER };
+     // SAFETY: the title's own function, with its arguments.
+     let call = |desc: *mut Header| unsafe { std::mem::transmute::<*const (), Create>(create)(context, desc, memory) };
+@@ -259,6 +313,19 @@ extern "C" fn ffxCreateContext(context: *mut *mut c_void, desc: *mut Header, mem
+ }
+ 
+ extern "C" fn ffxDestroyContext(context: *mut *mut c_void, memory: *const c_void) -> u32 {
++    if !context.is_null() {
++        // SAFETY: the title passes its live context pointer.
++        let handle = unsafe { *context as usize };
++        if streamline::fsr4::has_context(handle) {
++            // SAFETY: the handle was created and registered by the PC FSR4 provider.
++            let code = unsafe { streamline::fsr4::destroy_context(context) };
++            if code == OK {
++                contexts(|c| c.remove(&handle));
++            }
++            return code;
++        }
++    }
++
+     let Some(destroy) = original(1) else { return PARAMETER };
+     if !context.is_null() {
+         // SAFETY: the title passes its context.
+@@ -272,12 +339,31 @@ extern "C" fn ffxDestroyContext(context: *mut *mut c_void, memory: *const c_void
+ }
+ 
+ extern "C" fn ffxConfigure(context: *mut *mut c_void, desc: *mut Header) -> u32 {
++    if streamline::fsr4::serving() {
++        // SAFETY: FSR4 is an exclusive upscaler path and this import belongs
++        // to its PC FidelityFX API provider.
++        return unsafe { streamline::fsr4::configure(context, desc.cast()) };
++    }
++
+     let Some(configure) = original(2) else { return PARAMETER };
+     // SAFETY: the title's own function, with its arguments.
+     unsafe { std::mem::transmute::<*const (), Call>(configure)(context, desc) }
+ }
+ 
+ extern "C" fn ffxQuery(context: *mut *mut c_void, desc: *mut Header) -> u32 {
++    if streamline::fsr4::serving() && !desc.is_null() {
++        // SAFETY: the title passes a query descriptor with the common header.
++        let kind = unsafe { (*desc).kind };
++        let fsr4_context = !context.is_null()
++            // SAFETY: context is non-null by the preceding condition.
++            && unsafe { !(*context).is_null() }
++            && unsafe { streamline::fsr4::has_context(*context as usize) };
++        if kind == 4 || fsr4_context {
++            // SAFETY: query descriptors use the SDK common header ABI.
++            return unsafe { streamline::fsr4::query(context, desc.cast()) };
++        }
++    }
++
+     let Some(query) = original(3) else { return PARAMETER };
+     if !desc.is_null() {
+         // SAFETY: the title passes a description.
+@@ -294,6 +380,26 @@ extern "C" fn ffxQuery(context: *mut *mut c_void, desc: *mut Header) -> u32 {
+ }
+ 
+ extern "C" fn ffxDispatch(context: *mut *mut c_void, desc: *mut Header) -> u32 {
++    if !context.is_null() && unsafe { !(*context).is_null() }
++        && unsafe { streamline::fsr4::has_context(*context as usize) }
++    {
++        if desc.is_null() || unsafe { (*desc).kind } != DISPATCH_UPSCALE {
++            return PARAMETER;
++        }
++        // This context was created by the PC provider and is never passed
++        // through to the title's Xbox DLL.
++        let handle = unsafe { *context as usize };
++        let Some(created) = contexts(|c| c.get(&handle).copied()) else {
++            tracing::error!(context = format_args!("{handle:#x}"), "FidelityFX: FSR4 dispatch has no context metadata");
++            return PARAMETER;
++        };
++        // SAFETY: DISPATCH_UPSCALE identifies this exact descriptor layout.
++        let d = unsafe { desc.cast::<DispatchUpscale>().read() };
++        first_dispatch(&d, &created);
++        let up = upscale(&d, &created, handle);
++        return streamline::fsr4::dispatch(&up);
++    }
++
+     let Some(dispatch) = original(4) else { return PARAMETER };
+     // SAFETY: the title's own function, with its arguments.
+     let own = || unsafe { std::mem::transmute::<*const (), Call>(dispatch)(context, desc) };
+@@ -387,6 +493,10 @@ fn upscale(d: &DispatchUpscale, created: &Created, context: usize) -> Upscale {
+         },
+         pre_exposure: d.pre_exposure,
+         frame_ms: d.frame_time_delta,
++        enable_sharpening: d.enable_sharpening != 0,
++        sharpness: d.sharpness,
++        view_space_to_meters_factor: d.view_space_to_meters_factor,
++        dispatch_flags: d.flags,
+     }
+ }
+ 
+diff --git a/crates/victory-hle/src/modules/gameinput.rs b/crates/victory-hle/src/modules/gameinput.rs
+index 85b6019..d63958f 100644
+--- a/crates/victory-hle/src/modules/gameinput.rs
++++ b/crates/victory-hle/src/modules/gameinput.rs
+@@ -69,6 +69,10 @@ const RIGHT_SHOULDER: u32 = 0x800;
+ const LEFT_STICK: u32 = 0x1000;
+ const RIGHT_STICK: u32 = 0x2000;
+ 
++#[cfg(windows)]
++#[path = "mnk.rs"]
++pub(super) mod mnk;
++
+ /// Devices: host pad slots, the keyboard's stand-in pad, the keyboard.
+ const PADS: usize = 4;
+ const FALLBACK: usize = PADS;
+@@ -168,6 +172,10 @@ trait Source: Send {
+ }
+ 
+ fn fallback(keys: &[KeyState]) -> PadState {
++    #[cfg(windows)]
++    if let Some(state) = mnk::sample() {
++        return state;
++    }
+     let on = |vk: u8| {
+         if keys.iter().any(|k| k.virtual_key == vk) {
+             1.0
+@@ -1267,6 +1275,7 @@ mod host {
+ 
+     impl Source for Host {
+         fn mouse(&mut self) -> Option<MouseState> {
++            if super::mnk::enabled() { return None; }
+             let delta = crate::modules::lifecycle::captured_mouse_delta()?;
+             let menu_open = victory_gpu::SETTINGS_MENU_OPEN.load(std::sync::atomic::Ordering::Relaxed);
+             let buttons = if menu_open {
+@@ -1279,6 +1288,7 @@ mod host {
+             Some(super::apply_mouse_sample(&mut self.mouse, delta, buttons, menu_open))
+         }
+         fn pad(&mut self, slot: usize) -> Option<PadState> {
++            if super::mnk::enabled() { return None; }
+             // XInput first; HID PlayStation pads (PS4 and PS5) take the slots XInput leaves free
+             // (`VICTORY_DUALSENSE`: 0 off, 1 both).
+             if slot == 0 {
+diff --git a/crates/victory-hle/src/modules/lifecycle.rs b/crates/victory-hle/src/modules/lifecycle.rs
+index 31ecf78..d970782 100644
+--- a/crates/victory-hle/src/modules/lifecycle.rs
++++ b/crates/victory-hle/src/modules/lifecycle.rs
+@@ -151,7 +151,9 @@ static MOUSE_CAPTURE: std::sync::LazyLock<Mutex<MouseCapture>> =
+     std::sync::LazyLock::new(|| Mutex::new(MouseCapture::default()));
+ 
+ fn capture_mouse(hwnd: HWND, active: bool) {
+-    if !enabled("VICTORY_MOUSE_CAPTURE") { return; }
++    if !enabled("VICTORY_MOUSE_CAPTURE") || super::gameinput::mnk::enabled() {
++        return;
++    }
+     let mut state = MOUSE_CAPTURE.lock().unwrap_or_else(|e| e.into_inner());
+     // SAFETY: runs on the window thread; local geometry, balanced cursor count.
+     unsafe {
+@@ -184,7 +186,9 @@ fn capture_mouse(hwnd: HWND, active: bool) {
+ }
+ 
+ pub(super) fn captured_mouse_delta() -> Option<(i64, i64)> {
+-    if !enabled("VICTORY_MOUSE_CAPTURE") { return None; }
++    if !enabled("VICTORY_MOUSE_CAPTURE") || super::gameinput::mnk::enabled() {
++        return None;
++    }
+     let mut state = MOUSE_CAPTURE.lock().unwrap_or_else(|e| e.into_inner());
+     // SAFETY: sampling and warping serialize with capture/focus messages.
+     unsafe {
+@@ -361,6 +365,14 @@ extern "system" fn window_proc(
+     wparam: WPARAM,
+     lparam: LPARAM,
+ ) -> LRESULT {
++    if message == wm::WM_SETCURSOR
++        && (lparam as u16) == wm::HTCLIENT as u16
++        && super::gameinput::mnk::enabled()
++        && unsafe { wm::GetForegroundWindow() } == hwnd
++    {
++        unsafe { wm::SetCursor(std::ptr::null_mut()) };
++        return 1;
++    }
+     if message == wm::WM_SETFOCUS {
+         english_input();
+     }
+diff --git a/crates/victory-shader/Cargo.toml b/crates/victory-shader/Cargo.toml
+index 0c03ffa..938d02a 100644
+--- a/crates/victory-shader/Cargo.toml
++++ b/crates/victory-shader/Cargo.toml
+@@ -22,7 +22,7 @@ name = "guard_runs"
+ harness = false
+ 
+ [target.'cfg(windows)'.dependencies]
+-windows-sys = { workspace = true, features = ["Win32_System_LibraryLoader"] }
++windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_System_LibraryLoader"] }
+ windows = { workspace = true, optional = true, features = [
+     "Win32_Foundation",
+     "Win32_Graphics_Direct3D",
+diff --git a/crates/victory-shader/build.rs b/crates/victory-shader/build.rs
+index b102125..82871a7 100644
+--- a/crates/victory-shader/build.rs
++++ b/crates/victory-shader/build.rs
+@@ -32,6 +32,7 @@ fn fnv(state: &mut [u64; 2], bytes: &[u8]) {
+ }
+ 
+ fn main() {
++    agility_runtime();
+     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+     println!("cargo:rerun-if-changed=src");
+     println!("cargo:rerun-if-changed=Cargo.toml");
+@@ -63,3 +64,52 @@ fn main() {
+     let joined: Vec<_> = switches.into_iter().collect();
+     println!("cargo:rustc-env=VICTORY_SHADER_SWITCHES={}", joined.join(","));
+ }
++
++
++// Detects the staged Agility SDK and enables it for this crate's test host.
++fn agility_runtime() {
++    println!("cargo:rustc-check-cfg=cfg(agility_runtime)");
++
++    if std::env::var("CARGO_CFG_TARGET_OS").ok().as_deref() != Some("windows") {
++        return;
++    }
++
++    let out = std::path::PathBuf::from(
++        std::env::var_os("OUT_DIR").expect("OUT_DIR is set by Cargo")
++    );
++
++    let Some(profile_dir) = out.ancestors().nth(3) else {
++        return;
++    };
++
++    let agility_dir = profile_dir.join("D3D12");
++    println!("cargo:rerun-if-changed={}", agility_dir.display());
++
++    let runtime = agility_dir.join("D3D12Core.dll");
++    let Ok(bytes) = std::fs::read(&runtime) else {
++        return;
++    };
++
++    let Some(version) = agility_sdk_version(&bytes) else {
++        println!("cargo:warning=Could not read Agility SDK version from D3D12Core.dll");
++        return;
++    };
++
++    println!("cargo:rustc-cfg=agility_runtime");
++    println!("cargo:rustc-env=VICTORY_AGILITY_SDK_VERSION={version}");
++    println!("cargo:warning=Agility SDK 1.{version} enabled for GPU tests");
++}
++
++// Same VS_FIXEDFILEINFO version detection used by apps/victory/src/main.rs.
++fn agility_sdk_version(dll: &[u8]) -> Option<u32> {
++    let signature = 0xFEEF_04BD_u32.to_le_bytes();
++    let at = dll.windows(4).position(|w| w == signature)?;
++
++    let most = u32::from_le_bytes(
++        dll.get(at + 8..at + 12)?.try_into().ok()?
++    );
++
++    let (major, minor) = (most >> 16, most & 0xffff);
++
++    (major == 1 && minor >= 600).then_some(minor)
++}
+\ No newline at end of file
+diff --git a/crates/victory-shader/src/emit/container.rs b/crates/victory-shader/src/emit/container.rs
+index 9ed2b78..d293c2a 100644
+--- a/crates/victory-shader/src/emit/container.rs
++++ b/crates/victory-shader/src/emit/container.rs
+@@ -116,7 +116,7 @@ pub(crate) fn signature(elements: &[SigElement], input: bool) -> Vec<u8> {
+ }
+ 
+ /// The most a mesh shader's outputs may take, in bytes (D3D12).
+-pub(crate) const MESH_OUTPUT_LIMIT: u64 = 32 * 1024;
++pub const MESH_OUTPUT_LIMIT: u64 = 32 * 1024;
+ 
+ /// A mesh shader's output size as the DXIL validator measures it against
+ /// [`MESH_OUTPUT_LIMIT`]: 4 bytes per component of every vertex element
+@@ -127,7 +127,7 @@ pub(crate) fn mesh_output_bytes(
+     max_vertices: u32,
+     max_primitives: u32,
+ ) -> u64 {
+-    let scalars = |els: &[SigElement]| els.iter().map(|e| u64::from(e.cols)).sum::<u64>();
++    let scalars = |els: &[SigElement]| els.iter().filter(|e| e.row.is_some()).map(|e| u64::from(e.cols)).sum::<u64>();
+     let align = |n: u32| u64::from(n).next_multiple_of(32);
+     4 * (scalars(vertex) * align(max_vertices) + scalars(primitive) * align(max_primitives))
+ }
+diff --git a/crates/victory-shader/src/emit/host.rs b/crates/victory-shader/src/emit/host.rs
+index d62706b..ff9c6ca 100644
+--- a/crates/victory-shader/src/emit/host.rs
++++ b/crates/victory-shader/src/emit/host.rs
+@@ -364,8 +364,17 @@ impl Host {
+         &self,
+         cs: &HostShader,
+     ) -> Result<(ID3D12RootSignature, ID3D12PipelineState), String> {
++        eprintln!("[PSO_TRACE] root_signature_for begins");
+         let root = self.root_signature_for(&[(cs, D3D12_SHADER_VISIBILITY_ALL)])?;
++        eprintln!("[PSO_TRACE] root_signature_for succeeded");
++
++        eprintln!(
++            "[PSO_TRACE] CreateComputePipelineState begins; dxil_bytes={}",
++            cs.dxil.len()
++        );
+         let pso = self.compute_pipeline_with(&root, &cs.dxil)?;
++        eprintln!("[PSO_TRACE] CreateComputePipelineState succeeded");
++
+         Ok((root, pso))
+     }
+ 
+diff --git a/crates/victory-shader/src/emit/intersect.rs b/crates/victory-shader/src/emit/intersect.rs
+index b32afa8..f64e51e 100644
+--- a/crates/victory-shader/src/emit/intersect.rs
++++ b/crates/victory-shader/src/emit/intersect.rs
+@@ -48,7 +48,13 @@ enum NodeAt {
+     /// first 64 bytes and the node's byte in it ([`Lower::bvh_memory`]),
+     /// the node's address, for the second half of a 128-byte node, and
+     /// whether there is a copy.
+-    Memory { handle: V, byte: V, low: V, high: V, mapped: V },
++    Memory {
++        handle: V,
++        byte: V,
++        low: V,
++        high: V,
++        mapped: V,
++    },
+ }
+ 
+ /// The ray operands, as floats.
+diff --git a/crates/victory-shader/src/emit/lower.rs b/crates/victory-shader/src/emit/lower.rs
+index 7cdd06c..7912b22 100644
+--- a/crates/victory-shader/src/emit/lower.rs
++++ b/crates/victory-shader/src/emit/lower.rs
+@@ -24,6 +24,9 @@ use crate::structure::{Atom, Bool, LaneExit, Structured};
+ /// it shares the emitter's state.
+ #[path = "intersect.rs"]
+ pub(super) mod intersect;
++/// AMD RDNA4: independent non-uniform buffer size handle.
++#[path = "lower/amd.rs"]
++pub(super) mod amd;
+ 
+ type Why = &'static str;
+ 
+@@ -62,6 +65,9 @@ pub(crate) struct Lowered {
+     /// Heap handles made with a non-uniform index.
+     #[cfg(test)]
+     pub nonuniform_handles: u32,
++    /// Total resource-heap handles emitted (tests only).
++    #[cfg(test)]
++    pub heap_handles: u32,
+     /// Whether the program uses wave operations.
+     #[cfg(test)]
+     pub wave_ops: bool,
+@@ -89,10 +95,45 @@ enum Stop {
+     Fail(ShaderError),
+ }
+ 
++pub(crate) type KeptOutputs = std::collections::HashMap<(String, u32), u8>;
++
++fn prune_signature(elements: &mut Vec<SigElement>, keep: &KeptOutputs) {
++    elements.retain_mut(|e| {
++        if e.kind != 0 {
++            return true;
++        }
++        if e.row.is_none() {
++            return false;
++        }
++        let key = (e.name.to_ascii_uppercase(), e.index);
++        let used = keep.get(&key).copied().unwrap_or(0);
++        let rel = (used >> e.col) & ((1u8 << e.cols) - 1);
++        if rel == 0 {
++            return false;
++        }
++        let first = rel.trailing_zeros() as u8;
++        let last = 7 - rel.leading_zeros() as u8;
++        e.col += first;
++        e.cols = last - first + 1;
++        true
++    });
++}
++
+ pub(crate) fn lower(parts: &Parts) -> Result<Lowered, ShaderError> {
+     lower_counted(parts, counted_in_threads(parts))
+ }
+ 
++pub(crate) fn lower_pruned(
++    parts: &Parts,
++    keep: Option<&KeptOutputs>,
++) -> Result<Lowered, ShaderError> {
++    let counted = counted_in_threads(parts);
++    match keep {
++        Some(keep) => lower_counted_pruned(parts, counted, Some(keep)),
++        None => lower_counted(parts, counted),
++    }
++}
++
+ /// Whether the title dispatches the program by a count of threads whose last
+ /// group may be partial: the structure builder's programs of one dimension.
+ /// Their lanes past the count must not run (they count the lanes of a wave
+@@ -107,16 +148,29 @@ fn counted_in_threads(parts: &Parts) -> bool {
+         && cs.threads[1..] == [1, 1]
+         && crate::spill::is_spilled(parts.native)
+         && (!parts.native.wave64 || host_max_wave() >= 64)
+-        && !parts.p.blocks.iter().flat_map(|b| &b.insts).any(|i| i.name() == "s_barrier")
++        && !parts
++            .p
++            .blocks
++            .iter()
++            .flat_map(|b| &b.insts)
++            .any(|i| i.name() == "s_barrier")
+ }
+ 
+ /// [`lower`]; `counted`: the lanes past a dispatch's count of threads leave
+ /// at once (`shader.rs` `USER_DISPATCH_THREADS_X`; after DexNom/VIctory
+ /// bc3cd4b0, which does so for two of the programs by their digests).
+ pub(super) fn lower_counted(parts: &Parts, counted: bool) -> Result<Lowered, ShaderError> {
++    lower_counted_pruned(parts, counted, None)
++}
++
++fn lower_counted_pruned(
++    parts: &Parts,
++    counted: bool,
++    keep: Option<&KeptOutputs>,
++) -> Result<Lowered, ShaderError> {
+     let mut bad = HashMap::new();
+     loop {
+-        match Lower::new(parts, &bad).run(counted) {
++        match Lower::new(parts, &bad, keep).run(counted) {
+             Ok(l) => return Ok(l),
+             Err(Stop::Retry(v, why)) => {
+                 if bad.insert(v, why).is_some() {
+@@ -262,6 +316,10 @@ fn half_shift(width: u32) -> u32 {
+     if width == 16 { 0 } else { 15 - width }
+ }
+ 
++type EntryAddress = (usize, u32);
++type EntryHandleKey = (EntryAddress, u8, bool, (u32, u32));
++type JoinHandleKey = (String, bool, (u32, u32));
++
+ struct Lower<'a> {
+     s: Shader,
+     x: &'a Parts<'a>,
+@@ -304,6 +362,16 @@ struct Lower<'a> {
+     exports: HashMap<Site, &'a Export>,
+     interps: HashMap<Site, &'a Interp>,
+     handles: HashMap<(usize, Site, u8, bool, (u32, u32)), V>,
++    /// Handles for descriptors at fixed root-parameter addresses.
++    entry_handles: HashMap<EntryHandleKey, V>,
++    /// Handles for descriptors selected by control flow, made at their join.
++    join_handles: HashMap<JoinHandleKey, V>,
++    /// Handles reserved for buffer dimension queries, separate from accesses.
++    size_handles: HashMap<(usize, Site, u8, bool, (u32, u32)), V>,
++    size_entry_handles: HashMap<EntryHandleKey, V>,
++    size_join_handles: HashMap<JoinHandleKey, V>,
++    /// True only while making a distinct index for a raw SRV size query.
++    size_raw_srv_active: bool,
+     /// Element strides read from the host's table by heap slot
+     /// ([`super::shader::SLOT_STRIDES`]), by block and descriptor load.
+     strides: HashMap<(usize, Site, u8), V>,
+@@ -492,7 +560,9 @@ fn lane_regions_of(st: &Structured, group: bool) -> Option<Vec<(usize, Vec<bool>
+     for (b, e) in st.exits.iter().enumerate() {
+         match *e {
+             LaneExit::Jump(t) => succ[b].push(t),
+-            LaneExit::Branch { taken, not_taken, .. } => {
++            LaneExit::Branch {
++                taken, not_taken, ..
++            } => {
+                 succ[b].push(taken);
+                 succ[b].push(not_taken);
+             }
+@@ -503,7 +573,17 @@ fn lane_regions_of(st: &Structured, group: bool) -> Option<Vec<(usize, Vec<bool>
+     // post-dominators (bitsets; a virtual exit after every End)
+     let words = n.div_ceil(64);
+     let full = vec![u64::MAX; words];
+-    let mut pdom: Vec<Vec<u64>> = (0..n).map(|b| if succ[b].is_empty() { let mut v = vec![0; words]; v[b / 64] |= 1 << (b % 64); v } else { full.clone() }).collect();
++    let mut pdom: Vec<Vec<u64>> = (0..n)
++        .map(|b| {
++            if succ[b].is_empty() {
++                let mut v = vec![0; words];
++                v[b / 64] |= 1 << (b % 64);
++                v
++            } else {
++                full.clone()
++            }
++        })
++        .collect();
+     let mut changed = true;
+     while changed {
+         changed = false;
+@@ -526,10 +606,16 @@ fn lane_regions_of(st: &Structured, group: bool) -> Option<Vec<(usize, Vec<bool>
+     }
+     let mut regions = Vec::new();
+     for (d, e) in st.exits.iter().enumerate() {
+-        let LaneExit::Branch { when, .. } = *e else { continue };
++        let LaneExit::Branch { when, .. } = *e else {
++            continue;
++        };
+         // (a branch each host wave takes for itself separates the halves of a console wave)
+         if st.wide.contains(&d) && !st.host_wide.contains(&d) && !group
+-            || st.bools.support(when).iter().all(|a| matches!(a, Atom::Uniform(_)))
++            || st
++                .bools
++                .support(when)
++                .iter()
++                .all(|a| matches!(a, Atom::Uniform(_)))
+         {
+             continue; // a wave-wide or uniform branch: all lanes go the same way
+         }
+@@ -555,7 +641,10 @@ fn lane_regions_of(st: &Structured, group: bool) -> Option<Vec<(usize, Vec<bool>
+ pub(super) fn branches_around(st: &Structured, needs: &[usize]) -> Option<Vec<usize>> {
+     let mut out = Vec::new();
+     for (d, region) in lane_regions(st)? {
+-        if needs.iter().any(|&b| region.get(b).copied().unwrap_or(false)) {
++        if needs
++            .iter()
++            .any(|&b| region.get(b).copied().unwrap_or(false))
++        {
+             st.wave_any.get(d).copied().flatten()?;
+             out.push(d);
+         }
+@@ -570,7 +659,10 @@ pub(super) fn branches_around(st: &Structured, needs: &[usize]) -> Option<Vec<us
+ pub(super) fn loop_branches(p: &Program, st: &Structured) -> HashSet<usize> {
+     let n = p.blocks.len();
+     let mut rpo = vec![usize::MAX; n];
+-    for (i, b) in crate::ir::reverse_postorder(&p.blocks).into_iter().enumerate() {
++    for (i, b) in crate::ir::reverse_postorder(&p.blocks)
++        .into_iter()
++        .enumerate()
++    {
+         rpo[b] = i;
+     }
+     let succ = |b: usize| -> Vec<usize> {
+@@ -592,13 +684,30 @@ pub(super) fn loop_branches(p: &Program, st: &Structured) -> HashSet<usize> {
+                     continue;
+                 }
+                 body[b] = true;
+-                stack.extend(p.blocks[b].preds.iter().copied().filter(|&q| rpo[q] != usize::MAX));
++                stack.extend(
++                    p.blocks[b]
++                        .preds
++                        .iter()
++                        .copied()
++                        .filter(|&q| rpo[q] != usize::MAX),
++                );
+             }
+             for b in (0..n).filter(|&b| body[b]) {
+-                let LaneExit::Branch { when, taken, not_taken } = st.exits[b] else { continue };
++                let LaneExit::Branch {
++                    when,
++                    taken,
++                    not_taken,
++                } = st.exits[b]
++                else {
++                    continue;
++                };
+                 let leaves = !body[taken] || !body[not_taken] || b == latch;
+                 let per_lane = !st.wide.contains(&b)
+-                    && !st.bools.support(when).iter().all(|a| matches!(a, Atom::Uniform(_)));
++                    && !st
++                        .bools
++                        .support(when)
++                        .iter()
++                        .all(|a| matches!(a, Atom::Uniform(_)));
+                 if leaves && per_lane && st.wave_any.get(b).copied().flatten().is_some() {
+                     out.insert(b);
+                 }
+@@ -656,7 +765,10 @@ fn lane_uniform(
+     let mut same: HashSet<Value> = HashSet::new();
+     for b in crate::ir::reverse_postorder(&p.blocks) {
+         let block = &p.blocks[b];
+-        let whole = block.preds.iter().all(|&q| all.get(q).copied().unwrap_or(false));
++        let whole = block
++            .preds
++            .iter()
++            .all(|&q| all.get(q).copied().unwrap_or(false));
+         for phi in &block.phis {
+             if matches!(phi.reg, Reg::V(_)) && whole && phi.args.iter().all(|a| same.contains(a)) {
+                 same.insert(phi.value);
+@@ -692,14 +804,18 @@ fn lane_uniform(
+             let alike = ops.iter().all(|op| match *op {
+                 Operand::Vector { reg, .. } => {
+                     // every dword of the operand the instruction reads from that register on
+-                    let read: Vec<Value> =
+-                        inst.reads.iter().filter(|r| matches!(r.0, Reg::V(x) if x >= reg)).map(|r| r.1).collect();
++                    let read: Vec<Value> = inst
++                        .reads
++                        .iter()
++                        .filter(|r| matches!(r.0, Reg::V(x) if x >= reg))
++                        .map(|r| r.1)
++                        .collect();
+                     !read.is_empty() && read.iter().all(|x| same.contains(x))
+                 }
+                 // a scalar is one value; a lane mask is not, unless a compare of such values made it
+-                Operand::Scalar { code, .. } if code != NULL => {
+-                    inst.read(Reg::S(code)).is_none_or(|x| !is_mask(x) || same.contains(&x))
+-                }
++                Operand::Scalar { code, .. } if code != NULL => inst
++                    .read(Reg::S(code))
++                    .is_none_or(|x| !is_mask(x) || same.contains(&x)),
+                 _ => true,
+             });
+             if alike {
+@@ -774,7 +890,10 @@ pub(super) fn wave_local(p: &Program, st: &Structured) -> Result<(), (usize, &'s
+     };
+     // One instruction outside a section: the kind of what it writes, and whether it is a
+     // first lane's reservation.
+-    let step = |inst: &Inst, kind: &HashMap<Value, Wave>, firsts: &mut HashSet<Value>| -> Result<(Wave, bool), Why> {
++    let step = |inst: &Inst,
++                kind: &HashMap<Value, Wave>,
++                firsts: &mut HashSet<Value>|
++     -> Result<(Wave, bool), Why> {
+         let name = inst.name();
+         let val = |op: &Operand| match *op {
+             Operand::Vector { reg, .. } => inst.read(Reg::V(reg)),
+@@ -790,7 +909,9 @@ pub(super) fn wave_local(p: &Program, st: &Structured) -> Result<(), (usize, &'s
+                 }
+                 o
+             }
+-            Fields::Buffer { data, .. } if name.contains("_atomic_") || name.contains("_store_") => {
++            Fields::Buffer { data, .. }
++                if name.contains("_atomic_") || name.contains("_store_") =>
++            {
+                 data.iter().copied().collect()
+             }
+             _ => Vec::new(),
+@@ -810,14 +931,20 @@ pub(super) fn wave_local(p: &Program, st: &Structured) -> Result<(), (usize, &'s
+                 return Err(why(k));
+             }
+         }
+-        let w = kinds.iter().copied().find(|&k| wild(k)).unwrap_or(Wave::Mixed);
++        let w = kinds
++            .iter()
++            .copied()
++            .find(|&k| wild(k))
++            .unwrap_or(Wave::Mixed);
+         let sum = |k: Wave| k == Wave::Total(Op::AddU);
+         let is_mask = |o: &Operand| {
+             val(o).is_some_and(|v| st.masks.contains_key(&v) || st.highs.contains_key(&v))
+         };
+         let mut reserved = false;
+         let out = match (name, &kinds[..]) {
+-            ("s_ff1_i32_b64" | "s_ff1_i32_b32", _) if ops.first().is_some_and(is_mask) => Wave::First,
++            ("s_ff1_i32_b64" | "s_ff1_i32_b32", _) if ops.first().is_some_and(is_mask) => {
++                Wave::First
++            }
+             ("s_bcnt1_i32_b64" | "s_bcnt1_i32_b32", _) if ops.first().is_some_and(is_mask) => {
+                 Wave::Total(Op::AddU)
+             }
+@@ -832,7 +959,11 @@ pub(super) fn wave_local(p: &Program, st: &Structured) -> Result<(), (usize, &'s
+             // nothing wave-dependent goes in; what derives from a reserved base stays marked
+             _ if !kinds.iter().any(|&k| wild(k)) => {
+                 let derives = matches!(inst.fields, Fields::Valu(_) | Fields::Sop { .. });
+-                if derives && kinds.contains(&Wave::Base) { Wave::Base } else { Wave::Plain }
++                if derives && kinds.contains(&Wave::Base) {
++                    Wave::Base
++                } else {
++                    Wave::Plain
++                }
+             }
+             ("v_mov_b32" | "s_mov_b32", [k]) => *k,
+             ("v_cmp_eq_i32" | "v_cmp_eq_u32" | "v_cmpx_eq_i32" | "v_cmpx_eq_u32", [a, b]) => {
+@@ -858,7 +989,9 @@ pub(super) fn wave_local(p: &Program, st: &Structured) -> Result<(), (usize, &'s
+             }
+             ("v_add_nc_u32" | "s_add_i32", [a, b]) => match (*a, *b) {
+                 (Wave::Prefix, Wave::Base) | (Wave::Base, Wave::Prefix) => Wave::Base,
+-                (Wave::Prefix, Wave::Plain | Wave::Prefix) | (Wave::Plain, Wave::Prefix) => Wave::Prefix,
++                (Wave::Prefix, Wave::Plain | Wave::Prefix) | (Wave::Plain, Wave::Prefix) => {
++                    Wave::Prefix
++                }
+                 (x, y) if sum(x) && sum(y) => x,
+                 _ => return Err(why(w)),
+             },
+@@ -878,7 +1011,11 @@ pub(super) fn wave_local(p: &Program, st: &Structured) -> Result<(), (usize, &'s
+                 *x
+             }
+             ("v_lshl_add_u32", [Wave::Prefix, Wave::Plain, c]) if !wild(*c) => {
+-                if *c == Wave::Base { Wave::Base } else { Wave::Prefix }
++                if *c == Wave::Base {
++                    Wave::Base
++                } else {
++                    Wave::Prefix
++                }
+             }
+             // the reservation: the first lane adds its wave's total to a shared counter
+             (_, [Wave::Total(op)]) if name.contains("_atomic_") => {
+@@ -903,9 +1040,14 @@ pub(super) fn wave_local(p: &Program, st: &Structured) -> Result<(), (usize, &'s
+         };
+         Ok((out, reserved))
+     };
+-    let sections: Vec<_> = (0..p.blocks.len()).map(|b| super::wave::sections(p, b)).collect();
++    let sections: Vec<_> = (0..p.blocks.len())
++        .map(|b| super::wave::sections(p, b))
++        .collect();
+     let order = crate::ir::reverse_postorder(&p.blocks);
+-    let pass = |kind: &mut HashMap<Value, Wave>, firsts: &mut HashSet<Value>, check: bool| -> Result<(), (usize, Why)> {
++    let pass = |kind: &mut HashMap<Value, Wave>,
++                firsts: &mut HashSet<Value>,
++                check: bool|
++     -> Result<(), (usize, Why)> {
+         for &b in &order {
+             let block = &p.blocks[b];
+             for phi in &block.phis {
+@@ -934,14 +1076,20 @@ pub(super) fn wave_local(p: &Program, st: &Structured) -> Result<(), (usize, &'s
+                             Some(&Shape::Active(op, src, mask, _)) => match of(kind, Some(src)) {
+                                 Wave::Plain | Wave::Base => Wave::Total(op),
+                                 // the first lane's own sum of a total is that total
+-                                Wave::Total(o) if o == op && first_mask(firsts, Some(mask)) => Wave::Total(op),
+-                                _ => Wave::Mixed,
+-                            },
+-                            Some(&Shape::Prefix(Op::AddU, src, mask, _, _)) => match of(kind, Some(src)) {
+-                                Wave::Plain | Wave::Base => Wave::Prefix,
+-                                Wave::Total(Op::AddU) if first_mask(firsts, Some(mask)) => Wave::Prefix,
++                                Wave::Total(o) if o == op && first_mask(firsts, Some(mask)) => {
++                                    Wave::Total(op)
++                                }
+                                 _ => Wave::Mixed,
+                             },
++                            Some(&Shape::Prefix(Op::AddU, src, mask, _, _)) => {
++                                match of(kind, Some(src)) {
++                                    Wave::Plain | Wave::Base => Wave::Prefix,
++                                    Wave::Total(Op::AddU) if first_mask(firsts, Some(mask)) => {
++                                        Wave::Prefix
++                                    }
++                                    _ => Wave::Mixed,
++                                }
++                            }
+                             Some(_) => Wave::Mixed,
+                         };
+                         put(kind, w, k);
+@@ -959,7 +1107,8 @@ pub(super) fn wave_local(p: &Program, st: &Structured) -> Result<(), (usize, &'s
+                 };
+                 // the same test as `Lower::inst`'s `effect`
+                 let effect = matches!(inst.fields, Fields::Exp { .. })
+-                    || matches!(inst.fields, Fields::Flat { .. }) && !name.starts_with("global_load_")
++                    || matches!(inst.fields, Fields::Flat { .. })
++                        && !name.starts_with("global_load_")
+                     || name.contains("store")
+                     || name.contains("atomic")
+                     || matches!(inst.fields, Fields::Ds { .. })
+@@ -974,7 +1123,11 @@ pub(super) fn wave_local(p: &Program, st: &Structured) -> Result<(), (usize, &'s
+                     let mut kw = match r {
+                         // "some lane is counted" keeps the count's kind; any other SCC is one bit of data
+                         Reg::Scc if !name.starts_with("s_bcnt1") => {
+-                            if wild(k) { Wave::Mixed } else { Wave::Plain }
++                            if wild(k) {
++                                Wave::Mixed
++                            } else {
++                                Wave::Plain
++                            }
+                         }
+                         _ => k,
+                     };
+@@ -982,7 +1135,10 @@ pub(super) fn wave_local(p: &Program, st: &Structured) -> Result<(), (usize, &'s
+                     if guarded
+                         && matches!(r, Reg::V(_))
+                         && kw == Wave::Plain
+-                        && matches!(of(kind, inst.read(r)), Wave::First | Wave::Total(_) | Wave::Prefix)
++                        && matches!(
++                            of(kind, inst.read(r)),
++                            Wave::First | Wave::Total(_) | Wave::Prefix
++                        )
+                     {
+                         kw = Wave::Mixed;
+                     }
+@@ -1092,7 +1248,11 @@ pub(super) fn lds_order(p: &crate::ir::Program, st: &Structured) -> LdsOrder {
+     // pieces: per block, the barriers' places; piece k of block b lies after its k-th barrier
+     let mut first = vec![0usize; n + 1];
+     for b in 0..n {
+-        let barriers = p.blocks[b].insts.iter().filter(|i| i.name() == "s_barrier").count();
++        let barriers = p.blocks[b]
++            .insts
++            .iter()
++            .filter(|i| i.name() == "s_barrier")
++            .count();
+         first[b + 1] = first[b] + barriers + 1;
+     }
+     let pieces = first[n];
+@@ -1106,7 +1266,10 @@ pub(super) fn lds_order(p: &crate::ir::Program, st: &Structured) -> LdsOrder {
+                 k += 1;
+                 continue;
+             }
+-            if !matches!(inst.fields, Fields::Ds { gds: false, .. }) || name.starts_with("ds_swizzle") || name.contains("permute") {
++            if !matches!(inst.fields, Fields::Ds { gds: false, .. })
++                || name.starts_with("ds_swizzle")
++                || name.contains("permute")
++            {
+                 continue;
+             }
+             let kind = if name.starts_with("ds_read") {
+@@ -1121,7 +1284,9 @@ pub(super) fn lds_order(p: &crate::ir::Program, st: &Structured) -> LdsOrder {
+         let last = first[b + 1] - 1;
+         let to: Vec<usize> = match st.exits[b] {
+             LaneExit::Jump(t) => vec![t],
+-            LaneExit::Branch { taken, not_taken, .. } => vec![taken, not_taken],
++            LaneExit::Branch {
++                taken, not_taken, ..
++            } => vec![taken, not_taken],
+             LaneExit::End => Vec::new(),
+             // (anywhere: every access stays ordered)
+             LaneExit::Indirect => return LdsOrder::default(),
+@@ -1159,7 +1324,12 @@ pub(super) fn lds_order(p: &crate::ir::Program, st: &Structured) -> LdsOrder {
+         let writes = near.iter().any(|a| a.2 == Kind::Write);
+         let atomics = near.iter().any(|a| a.2 == Kind::Atomic);
+         // (on a cycle, and nothing but atomics in it and in what leads to it)
+-        if fwd[k] && (0..pieces).filter(|&x| x == k || bwd[x]).flat_map(|x| accesses[x].iter()).all(|a| a.2 == Kind::Atomic) {
++        if fwd[k]
++            && (0..pieces)
++                .filter(|&x| x == k || bwd[x])
++                .flat_map(|x| accesses[x].iter())
++                .all(|a| a.2 == Kind::Atomic)
++        {
+             out.looped.extend(accesses[k].iter().map(|a| (a.0, a.1)));
+         }
+         for &(b, i, kind) in &accesses[k] {
+@@ -1193,7 +1363,9 @@ fn lds_meetings(
+     let succ = |b: usize| -> Vec<usize> {
+         match st.exits[b] {
+             LaneExit::Jump(t) => vec![t],
+-            LaneExit::Branch { taken, not_taken, .. } => vec![taken, not_taken],
++            LaneExit::Branch {
++                taken, not_taken, ..
++            } => vec![taken, not_taken],
+             LaneExit::End | LaneExit::Indirect => Vec::new(),
+         }
+     };
+@@ -1224,7 +1396,10 @@ fn lds_meetings(
+         let r = find(&mut region, b);
+         for (k, i) in block.insts.iter().enumerate() {
+             let name = i.name();
+-            if !matches!(i.fields, Fields::Ds { .. }) || name.starts_with("ds_swizzle") || name.contains("permute") {
++            if !matches!(i.fields, Fields::Ds { .. })
++                || name.starts_with("ds_swizzle")
++                || name.contains("permute")
++            {
+                 continue;
+             }
+             if unordered.contains(&(b, k)) {
+@@ -1262,7 +1437,14 @@ fn lane_constant_masks(st: &Structured) -> bool {
+         LaneExit::Branch { when, .. } => Some(when),
+         _ => None,
+     });
+-    let mut work: Vec<Bool> = st.guards.iter().flatten().flatten().copied().chain(whens).collect();
++    let mut work: Vec<Bool> = st
++        .guards
++        .iter()
++        .flatten()
++        .flatten()
++        .copied()
++        .chain(whens)
++        .collect();
+     // Through lane-mask joins too: an edge that brings a number or a constant lane set needs
+     // the lane's own bit of it.
+     // shortcut: masks only selects read (`v_cndmask_b32`, carries in) are not followed; such
+@@ -1443,7 +1625,12 @@ fn own_bits_on() -> bool {
+ /// wave, the view heap's limit, where the raw twins of its views start, and
+ /// what it writes for the console's own hardware.
+ pub fn host_settings() -> [u32; 4] {
+-    [host_max_wave(), super::shader::view_heap_limit(), super::shader::raw_views(), host_rdna()]
++    [
++        host_max_wave(),
++        super::shader::view_heap_limit(),
++        super::shader::raw_views(),
++        host_rdna(),
++    ]
+ }
+ 
+ static HOST_RDNA: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+@@ -1466,7 +1653,11 @@ pub(super) fn host_rdna() -> u32 {
+     if let Some(bits) = TEST_RDNA.get() {
+         return bits;
+     }
+-    if HOST_RDNA.load(std::sync::atomic::Ordering::Relaxed) { super::rdna_float() } else { 0 }
++    if HOST_RDNA.load(std::sync::atomic::Ordering::Relaxed) {
++        super::rdna_float()
++    } else {
++        0
++    }
+ }
+ 
+ /// The refusal of a first half of an interpolation whose result is read
+@@ -1513,7 +1704,8 @@ pub(super) fn reads_mask_as_data(st: &Structured, i: &Inst) -> bool {
+     // A scalar select uses the condition of the whole guest wave, even
+     // when the preceding mask operation has no scalar-dword consumers.
+     if matches!(i.fields, Fields::Sop { .. } | Fields::Valu(_))
+-        && i.read(Reg::Scc).is_some_and(|s| st.scc_some.contains_key(&s))
++        && i.read(Reg::Scc)
++            .is_some_and(|s| st.scc_some.contains_key(&s))
+     {
+         return true;
+     }
+@@ -1712,7 +1904,7 @@ fn unsupported(offset: usize, what: Why) -> Stop {
+ }
+ 
+ impl<'a> Lower<'a> {
+-    fn new(x: &'a Parts<'a>, bad: &'a HashMap<Value, Why>) -> Self {
++    fn new(x: &'a Parts<'a>, bad: &'a HashMap<Value, Why>, keep: Option<&KeptOutputs>) -> Self {
+         let p = x.p;
+         let mut phi_at = HashMap::new();
+         for (b, block) in p.blocks.iter().enumerate() {
+@@ -1723,9 +1915,18 @@ impl<'a> Lower<'a> {
+         let mut s = Shader::new(x.native.stage == HwStage::Ps);
+         s.inputs = x.inputs.clone();
+         s.outputs = x.outputs.clone();
++        if let Some(keep) = keep {
++            if x.native.stage == HwStage::Ps {
++                prune_signature(&mut s.inputs, keep);
++            } else if x.native.stage == HwStage::Ms {
++                prune_signature(&mut s.outputs, keep);
++            }
++        }
+         // The console's early depth test, where it asks for one and the
+         // switch is on (`VICTORY_EARLY_DEPTH`).
+-        if let StageIo::Ps { db_shader_control, .. } = &x.native.io
++        if let StageIo::Ps {
++            db_shader_control, ..
++        } = &x.native.io
+             && super::early_depth_of(*db_shader_control, &s.outputs, super::early_depth())
+                 == super::EarlyDepth::Given
+         {
+@@ -1753,12 +1954,27 @@ impl<'a> Lower<'a> {
+         let mut pair_waves = 0;
+         // (and only around the LDS accesses whose order counts)
+         let lds_order = {
+-            let all = if PAIR_MEETINGS.get() || loop_atomics_on() { lds_order(p, x.st) } else { LdsOrder::default() };
+-            let looped = if loop_atomics_on() { all.looped } else { HashSet::new() };
++            let all = if PAIR_MEETINGS.get() || loop_atomics_on() {
++                lds_order(p, x.st)
++            } else {
++                LdsOrder::default()
++            };
++            let looped = if loop_atomics_on() {
++                all.looped
++            } else {
++                HashSet::new()
++            };
+             if PAIR_MEETINGS.get() {
+-                LdsOrder { looped, unordered: all.unordered, unstable: all.unstable }
++                LdsOrder {
++                    looped,
++                    unordered: all.unordered,
++                    unstable: all.unstable,
++                }
+             } else {
+-                LdsOrder { looped, ..LdsOrder::default() }
++                LdsOrder {
++                    looped,
++                    ..LdsOrder::default()
++                }
+             }
+         };
+         if let StageIo::Cs(cs) = x.native.io {
+@@ -1791,7 +2007,10 @@ impl<'a> Lower<'a> {
+             // `v_readlane`, `v_writelane`, `ds_(b)permute`, masks as numbers or lane-constant
+             // masks), nor when LDS may be shared within the console wave without barriers (a
+             // group over 32 threads with LDS): those still need 64-lane waves.
+-            if wave == 64 && host_max_wave() == 32 && (console_lanes || one_wave && s.lds_dwords > 0) {
++            if wave == 64
++                && host_max_wave() == 32
++                && (console_lanes || one_wave && s.lds_dwords > 0)
++            {
+                 let crosses = insts().any(|i| {
+                     let n = i.name();
+                     n.starts_with("v_mbcnt")
+@@ -1824,7 +2043,9 @@ impl<'a> Lower<'a> {
+                             })
+                         });
+                         let mut lds_ok = !(s.lds_dwords > 0 && group > 32) || ok;
+-                        if !lds_ok && let Some(meet) = lds_meetings(p, x.st, &all, &lds_order.unordered) {
++                        if !lds_ok
++                            && let Some(meet) = lds_meetings(p, x.st, &all, &lds_order.unordered)
++                        {
+                             lds_meet = Some((all.clone(), meet));
+                             lds_ok = true;
+                         }
+@@ -1833,7 +2054,11 @@ impl<'a> Lower<'a> {
+                             // branches around them taken wave-wide they get their barriers)
+                             for (b, blk) in p.blocks.iter().enumerate() {
+                                 if !all.get(b).copied().unwrap_or(false)
+-                                    && blk.insts.iter().enumerate().any(|(k, inst)| lds(b, k, inst))
++                                    && blk
++                                        .insts
++                                        .iter()
++                                        .enumerate()
++                                        .any(|(k, inst)| lds(b, k, inst))
+                                 {
+                                     need(b);
+                                 }
+@@ -1880,21 +2105,31 @@ impl<'a> Lower<'a> {
+                         why.push("LDS in a group over 32");
+                         match all_lane_blocks(x.st) {
+                             None => why.push("an indirect exit"),
+-                            Some(all) if lds_meetings(p, x.st, &all, &lds_order.unordered).is_none() => {
++                            Some(all)
++                                if lds_meetings(p, x.st, &all, &lds_order.unordered).is_none() =>
++                            {
+                                 why.push("an LDS read and write in one lane-branch region")
+                             }
+                             Some(_) => {}
+                         }
+                     }
+                     why.sort_unstable();
+-                    eprintln!("WAVE64-WHY group={group} lds={} [{}]", s.lds_dwords > 0, why.join(", "));
++                    eprintln!(
++                        "WAVE64-WHY group={group} lds={} [{}]",
++                        s.lds_dwords > 0,
++                        why.join(", ")
++                    );
+                 }
+             }
+             if wave == 32 && x.native.wave64 {
+                 // console threads go to host waves in the order the waves take them (`wave_base`)
+                 halves = Some(s.lds_dwords);
+                 s.lds_dwords += 1;
+-                if PAIR_MEETINGS.get() && group > 64 && group % 64 == 0 && (split_lds || exchange.is_some()) {
++                if PAIR_MEETINGS.get()
++                    && group > 64
++                    && group % 64 == 0
++                    && (split_lds || exchange.is_some())
++                {
+                     // a counter per console wave, then two exchange buffers of four dwords each
+                     pairs = Some(s.lds_dwords);
+                     pair_waves = group / 64;
+@@ -1924,12 +2159,11 @@ impl<'a> Lower<'a> {
+                 let at = |b: usize| place.get(b).copied().unwrap_or(usize::MAX);
+                 at(from) != usize::MAX && at(to) <= at(from)
+             };
+-            let cut_short = x
+-                .st
+-                .exits
+-                .iter()
+-                .enumerate()
+-                .any(|(b, e)| matches!(*e, LaneExit::Jump(t) if back(b, t)));
++            let cut_short =
++                x.st.exits
++                    .iter()
++                    .enumerate()
++                    .any(|(b, e)| matches!(*e, LaneExit::Jump(t) if back(b, t)));
+             // (with console waves meeting on their own, a branch one takes wave-wide may be
+             // taken another way by the others)
+             let all = all_lane_blocks_of(x.st, pairs.is_some());
+@@ -1948,6 +2182,9 @@ impl<'a> Lower<'a> {
+         let mut no_barrier = HashSet::new();
+         if let StageIo::Ms(ms) = &x.native.io {
+             s.prims = x.prims.clone();
++            if let Some(keep) = keep {
++                prune_signature(&mut s.prims, keep);
++            }
+             s.threads = Some([ms.threads, 1, 1]);
+             s.lds_dwords = ms.lds_bytes.div_ceil(4);
+             s.title_lds_dwords = s.lds_dwords;
+@@ -2029,14 +2266,17 @@ impl<'a> Lower<'a> {
+             scalar: x.res.scalar.iter().copied().collect(),
+             exports: x.io.exports.iter().map(|e| (e.site, e)).collect(),
+             interps: {
+-                let mut m: HashMap<Site, &Interp> = x.io.interps.iter().map(|(s, i)| (*s, i)).collect();
++                let mut m: HashMap<Site, &Interp> =
++                    x.io.interps.iter().map(|(s, i)| (*s, i)).collect();
+                 // A first half whose result is also read as data (an f16 second half keeps
+                 // the other half of its dst, PS_DeferredTextured): evaluated as the pair it
+                 // starts. Approximate for those other bits (P0 + i P10 on the console); a
+                 // first half only the second half reads is gone before lowering.
+                 // Only in the second translation of a program the first
+                 // one refused for it ([`with_first_half_pairs`]).
+-                if FIRST_HALF_PAIRS.get() && std::env::var_os("VICTORY_FIRST_HALF").is_none_or(|v| v != "0") {
++                if FIRST_HALF_PAIRS.get()
++                    && std::env::var_os("VICTORY_FIRST_HALF").is_none_or(|v| v != "0")
++                {
+                     for (_, i) in &x.io.interps {
+                         if let Interp::Interpolated { first, .. } = i {
+                             for s in first {
+@@ -2048,6 +2288,12 @@ impl<'a> Lower<'a> {
+                 m
+             },
+             handles: HashMap::new(),
++            entry_handles: HashMap::new(),
++            join_handles: HashMap::new(),
++            size_handles: HashMap::new(),
++            size_entry_handles: HashMap::new(),
++            size_join_handles: HashMap::new(),
++            size_raw_srv_active: false,
+             strides: HashMap::new(),
+             edges: HashMap::new(),
+             exported: vec![false; p.blocks.len()],
+@@ -2062,9 +2308,13 @@ impl<'a> Lower<'a> {
+             local_ok: false,
+             local_any: LOCAL_ANY.get(),
+             uniform: match &exchange {
+-                Some((_, false, all)) if !LOCAL_WAVES.get() => {
+-                    lane_uniform(p, x.st, all, split_lds && super::group_sync() != 0, &lds_order.unstable)
+-                }
++                Some((_, false, all)) if !LOCAL_WAVES.get() => lane_uniform(
++                    p,
++                    x.st,
++                    all,
++                    split_lds && super::group_sync() != 0,
++                    &lds_order.unstable,
++                ),
+                 _ => HashSet::new(),
+             },
+             own_bits: match &exchange {
+@@ -2479,7 +2729,14 @@ impl<'a> Lower<'a> {
+                 Some(_) => {
+                     // the upper half adds the lower half's total to its prefix
+                     let (k0, ku) = (self.s.m.i8(0), self.s.m.i8(u8::from(!float)));
+-                    let total = self.s.op(c, &format!("waveActiveOp.{sfx}"), Attr::NoUnwind, ty, 119, &[arg, k0, ku]);
++                    let total = self.s.op(
++                        c,
++                        &format!("waveActiveOp.{sfx}"),
++                        Attr::NoUnwind,
++                        ty,
++                        119,
++                        &[arg, k0, ku],
++                    );
+                     let tb = bits(self, total);
+                     let c = self.cur;
+                     let (lo, _) = self.exchange_halves(c, tb)?;
+@@ -2488,7 +2745,11 @@ impl<'a> Lower<'a> {
+                     let cl = self.console_lane();
+                     let k32 = self.s.m.i32(32);
+                     let upper = self.s.m.cmp(c, pred::IUGE, cl, k32);
+-                    let zero = if float { self.s.m.f32(0) } else { self.s.m.i32(0) };
++                    let zero = if float {
++                        self.s.m.f32(0)
++                    } else {
++                        self.s.m.i32(0)
++                    };
+                     let add = self.s.m.select(c, upper, lo, zero);
+                     self.s.m.bin(c, Bin::Add, r, add)
+                 }
+@@ -2513,7 +2774,14 @@ impl<'a> Lower<'a> {
+                                 Op::MinI => 38,
+                                 _ => 37,
+                             };
+-                            self.s.op(c, &format!("binary.{sfx}"), Attr::ReadNone, ty, code, &[lo, hi])
++                            self.s.op(
++                                c,
++                                &format!("binary.{sfx}"),
++                                Attr::ReadNone,
++                                ty,
++                                code,
++                                &[lo, hi],
++                            )
+                         }
+                     }
+                 }
+@@ -2526,13 +2794,7 @@ impl<'a> Lower<'a> {
+ 
+     /// `WaveActiveSum` of 64-bit floats (`f64(lo, hi)` in active lanes, `+0.0` elsewhere),
+     /// returning the low (`!high`) or high (`high`) 32-bit word.
+-    fn active_f64_sum(
+-        &mut self,
+-        lo: Value,
+-        hi: Value,
+-        mask: Value,
+-        high: bool,
+-    ) -> Result<V, Why> {
++    fn active_f64_sum(&mut self, lo: Value, hi: Value, mask: Value, high: bool) -> Result<V, Why> {
+         if self.mask_data == MaskData::None {
+             return Err("a wave reduction in a mesh shader");
+         }
+@@ -2560,9 +2822,14 @@ impl<'a> Lower<'a> {
+             .s
+             .op(c, "makeDouble.f64", Attr::ReadNone, f64t, 101, &[lo, hi]);
+         let (k0, k0b) = (self.s.m.i8(0), self.s.m.i8(0));
+-        let sum = self
+-            .s
+-            .op(c, "waveActiveOp.f64", Attr::NoUnwind, f64t, 119, &[arg, k0, k0b]);
++        let sum = self.s.op(
++            c,
++            "waveActiveOp.f64",
++            Attr::NoUnwind,
++            f64t,
++            119,
++            &[arg, k0, k0b],
++        );
+         let split = self
+             .s
+             .op(c, "splitDouble.f64", Attr::ReadNone, split_ty, 102, &[sum]);
+@@ -2583,9 +2850,14 @@ impl<'a> Lower<'a> {
+                 .s
+                 .op(c, "makeDouble.f64", Attr::ReadNone, f64t, 101, &[lo1, hi1]);
+             let total = self.s.m.bin(c, Bin::Add, d0, d1);
+-            let split = self
+-                .s
+-                .op(c, "splitDouble.f64", Attr::ReadNone, split_ty, 102, &[total]);
++            let split = self.s.op(
++                c,
++                "splitDouble.f64",
++                Attr::ReadNone,
++                split_ty,
++                102,
++                &[total],
++            );
+             r_lo = self.s.m.extract(c, split, 0);
+             r_hi = self.s.m.extract(c, split, 1);
+         }
+@@ -2624,7 +2896,10 @@ impl<'a> Lower<'a> {
+     /// no sum).
+     fn half_sum(&mut self, x: V) -> Result<V, Why> {
+         const WHERE: Why = "a wave sum of 16-bit floats where not every lane runs";
+-        let threads = self.s.threads.ok_or("a wave sum of 16-bit floats outside compute")?;
++        let threads = self
++            .s
++            .threads
++            .ok_or("a wave sum of 16-bit floats outside compute")?;
+         if threads.iter().product::<u32>() % 64 != 0 {
+             return Err("a wave sum of 16-bit floats in a wave that is not full");
+         }
+@@ -2640,7 +2915,8 @@ impl<'a> Lower<'a> {
+         let every = if halves {
+             self.all_lanes(self.cur_ir)
+         } else {
+-            all_lane_blocks(self.x.st).is_some_and(|all| all.get(self.cur_ir).copied().unwrap_or(false))
++            all_lane_blocks(self.x.st)
++                .is_some_and(|all| all.get(self.cur_ir).copied().unwrap_or(false))
+         };
+         if !every && halves {
+             need(self.cur_ir);
+@@ -2648,14 +2924,22 @@ impl<'a> Lower<'a> {
+         }
+         let c = self.cur;
+         let i32t = self.s.t.i32;
+-        let lane = self.s.op(c, "waveGetLaneIndex", Attr::ReadOnly, i32t, 111, &[]);
+-        let (high, low, zero) = (self.s.m.i32(0xFFFF_0000), self.s.m.i32(0xFFFF), self.s.m.i32(0));
++        let lane = self
++            .s
++            .op(c, "waveGetLaneIndex", Attr::ReadOnly, i32t, 111, &[]);
++        let (high, low, zero) = (
++            self.s.m.i32(0xFFFF_0000),
++            self.s.m.i32(0xFFFF),
++            self.s.m.i32(0),
++        );
+         // the lanes that are here, when not all are
+         let here = (!every).then(|| {
+             self.s.flags |= flags::WAVE_OPS;
+             let four = self.s.m.named_struct("dx.types.fouri32", vec![i32t; 4]);
+             let yes = self.s.m.bool(true);
+-            let r = self.s.op(c, "waveActiveBallot", Attr::NoUnwind, four, 116, &[yes]);
++            let r = self
++                .s
++                .op(c, "waveActiveBallot", Attr::NoUnwind, four, 116, &[yes]);
+             (self.s.m.extract(c, r, 0), self.s.m.extract(c, r, 1))
+         });
+         // `v` of the first lane here of the `n` (a power of two) lanes from `base`: +0 of none
+@@ -2671,7 +2955,8 @@ impl<'a> Lower<'a> {
+             let run = l.s.m.i32(u32::MAX >> (32 - n));
+             let word = l.s.m.bin(c, Bin::And, word, run);
+             let any = l.s.m.cmp(c, pred::NE, word, zero);
+-            let nth = l.s.op(c, "unaryBits.i32", Attr::ReadNone, i32t, 32, &[word]);
++            let nth =
++                l.s.op(c, "unaryBits.i32", Attr::ReadNone, i32t, 32, &[word]);
+             let from = l.s.m.bin(c, Bin::Add, base, nth);
+             // (no lane there: this one, which is here; the read is not used)
+             let from = l.s.m.select(c, any, from, lane);
+@@ -2709,14 +2994,21 @@ impl<'a> Lower<'a> {
+         // A host group has 32 KiB of LDS (D3D12): the program's LDS with the meetings' and
+         // exchanges' dwords past it must fit (`CS_CollectTriangles_Meshlets` uses all 32 KiB).
+         if self.pairs.is_some() && self.s.lds_dwords > HOST_LDS_DWORDS {
+-            return Err(unsupported(0, "LDS for the console waves' meetings past the host's 32 KiB"));
++            return Err(unsupported(
++                0,
++                "LDS for the console waves' meetings past the host's 32 KiB",
++            ));
+         }
+         if counted {
+             // Before anything else, so that wave counts, reads of the first
+             // lane and stores know only the lanes that run.
+             let original = self.s.entry;
+             let width = self.s.threads.expect("compute thread count")[0];
+-            let limit = self.host_word(RootType::Other(super::shader::USER_DISPATCH_THREADS_X), 0, width);
++            let limit = self.host_word(
++                RootType::Other(super::shader::USER_DISPATCH_THREADS_X),
++                0,
++                width,
++            );
+             let Val::I32(group) = self.compute_id("groupId.i32", 94, 0) else {
+                 unreachable!()
+             };
+@@ -2832,6 +3124,8 @@ impl<'a> Lower<'a> {
+             #[cfg(test)]
+             nonuniform_handles: self.s.nonuniform_handles,
+             #[cfg(test)]
++            heap_handles: self.s.heap_handles,
++            #[cfg(test)]
+             wave_ops: self.s.flags & flags::WAVE_OPS != 0,
+             #[cfg(test)]
+             early_depth: self.s.flags & flags::EARLY_DEPTH_STENCIL != 0,
+@@ -3373,7 +3667,9 @@ impl<'a> Lower<'a> {
+                 let i = &self.x.p.blocks[d.site.0].insts[d.site.1];
+                 matches!(&i.fields, Fields::Buffer { cache, .. } if cache.glc)
+                     && i.name().starts_with("buffer_load_dword")
+-                    && self.used_kind(&d.source).is_some_and(|u| u.kind == ResourceType::Uav)
++                    && self
++                        .used_kind(&d.source)
++                        .is_some_and(|u| u.kind == ResourceType::Uav)
+             })
+             .filter_map(|d| self.entry(&d.source))
+             .collect();
+@@ -3418,7 +3714,10 @@ impl<'a> Lower<'a> {
+                 (height && only(&[1, 2, 3])).then_some(true)
+             }
+             4 => {
+-                let used = self.used_kind(&Source::Loaded { load: site, first: 0 })?;
++                let used = self.used_kind(&Source::Loaded {
++                    load: site,
++                    first: 0,
++                })?;
+                 let a = self.scalar.get(&site)?;
+                 let buffer = used.dwords == 4
+                     && a.dynamic.is_none()
+@@ -3481,7 +3780,10 @@ impl<'a> Lower<'a> {
+             .m
+             .cmp(c, if off > 0 { pred::IULT } else { pred::IUGT }, sum, lo);
+         let one = self.s.m.cast(c, Cast::ZExt, wrapped, i32t);
+-        let hi = self.s.m.bin(c, if off > 0 { Bin::Add } else { Bin::Sub }, hi, one);
++        let hi = self
++            .s
++            .m
++            .bin(c, if off > 0 { Bin::Add } else { Bin::Sub }, hi, one);
+         (sum, hi)
+     }
+ 
+@@ -3494,7 +3796,10 @@ impl<'a> Lower<'a> {
+     /// With `store`, a page that is not to be written ([`super::shader::MEMORY_READ_ONLY`])
+     /// is the null view.
+     fn memory(&mut self, lo: V, hi: V, guard: Option<V>, store: bool) -> (V, V) {
+-        use super::shader::{MEMORY_FAULTS, MEMORY_PAGES, MEMORY_READ_ONLY, SLOT_FAULTS, SLOT_MEMORY, USER_MEMORY_BASE};
++        use super::shader::{
++            MEMORY_FAULTS, MEMORY_PAGES, MEMORY_READ_ONLY, SLOT_FAULTS, SLOT_MEMORY,
++            USER_MEMORY_BASE,
++        };
+         let c = self.cur;
+         let (i32t, res) = (self.s.t.i32, self.s.t.res_ret);
+         let k = |l: &mut Self, v: u32| l.s.m.i32(v);
+@@ -3566,8 +3871,14 @@ impl<'a> Lower<'a> {
+         let slot = self.s.m.bin(c, Bin::Add, base, copy);
+         // The builder's threads read what others of the dispatch wrote (a
+         // refit climbs from children to parents): globally coherent.
+-        let coherent = if crate::spill::is_spilled(self.x.native) { 0x4000 } else { 0 };
+-        let h = self.s.heap_handle(c, slot, false, true, (11 | 0x1000 | coherent, 0));
++        let coherent = if crate::spill::is_spilled(self.x.native) {
++            0x4000
++        } else {
++            0
++        };
++        let h = self
++            .s
++            .heap_handle(c, slot, false, true, (11 | 0x1000 | coherent, 0));
+         let k64k = k(self, 0xFFFF);
+         let within = self.s.m.bin(c, Bin::And, lo, k64k);
+         let byte = self.s.m.bin(c, Bin::Add, start, within);
+@@ -3585,7 +3896,12 @@ impl<'a> Lower<'a> {
+         if rp.root != RootType::Descriptor || !crate::spill::is_spilled(self.x.native) {
+             return None;
+         }
+-        let used = self.x.native.used.iter().find(|u| u.user_data == rp.user_data)?;
++        let used = self
++            .x
++            .native
++            .used
++            .iter()
++            .find(|u| u.user_data == rp.user_data)?;
+         if !matches!(used.kind, ResourceType::Srv | ResourceType::Uav) {
+             return None;
+         }
+@@ -3601,7 +3917,13 @@ impl<'a> Lower<'a> {
+     /// another block.
+     /// shortcut: an access of several dwords is taken not to cross the end
+     /// of a host copy (the builder's records lie on their size).
+-    fn root_memory(&mut self, src: &Source, off: V, guard: Option<V>, store: bool) -> Option<(V, V)> {
++    fn root_memory(
++        &mut self,
++        src: &Source,
++        off: V,
++        guard: Option<V>,
++        store: bool,
++    ) -> Option<(V, V)> {
+         let (lo, hi) = self.root_address(src)?;
+         let c = self.cur;
+         let i32t = self.s.t.i32;
+@@ -3618,7 +3940,11 @@ impl<'a> Lower<'a> {
+             // whose memory was written over says it has gigabytes, and the
+             // builder's copy of it went through all other structures' memory
+             // after it and, past 2 GiB, before it. Nothing is there instead.
+-            let (below, all, zero) = (self.s.m.i32(16 << 20), self.s.m.i32(80 << 20), self.s.m.i32(0));
++            let (below, all, zero) = (
++                self.s.m.i32(16 << 20),
++                self.s.m.i32(80 << 20),
++                self.s.m.i32(0),
++            );
+             let at = self.s.m.bin(c, Bin::Add, off, below);
+             let near = self.s.m.cmp(c, pred::IULT, at, all);
+             sum = self.s.m.select(c, near, sum, zero);
+@@ -3703,8 +4029,14 @@ impl<'a> Lower<'a> {
+             args.push(self.s.m.i8((1u8 << n) - 1));
+             args.push(align);
+             let at = self.begin_guarded(guard);
+-            self.s
+-                .op(self.cur, "rawBufferStore.i32", Attr::NoUnwind, void, 140, &args);
++            self.s.op(
++                self.cur,
++                "rawBufferStore.i32",
++                Attr::NoUnwind,
++                void,
++                140,
++                &args,
++            );
+             self.end_guarded(at, &[]);
+             return Ok(());
+         }
+@@ -3784,9 +4116,9 @@ impl<'a> Lower<'a> {
+                 let fseen = self.as_float(seen);
+                 // `dx.op.binary`: FMax 35, FMin 36.
+                 let pick = if op == "fmin" { 36 } else { 35 };
+-                let wanted = self
+-                    .s
+-                    .op(pass, "binary.f32", Attr::ReadNone, f32t, pick, &[fseen, fv]);
++                let wanted =
++                    self.s
++                        .op(pass, "binary.f32", Attr::ReadNone, f32t, pick, &[fseen, fv]);
+                 let wanted = self.as_int(wanted);
+                 let found = self.s.op(
+                     pass,
+@@ -3839,7 +4171,9 @@ impl<'a> Lower<'a> {
+             _ => return Err("a scalar memory access by address"),
+         };
+         let word = |l: &mut Self, k: u8| -> Result<V, Why> {
+-            let v = inst.read(Reg::S(base + k)).ok_or("an address not in SGPRs")?;
++            let v = inst
++                .read(Reg::S(base + k))
++                .ok_or("an address not in SGPRs")?;
+             l.i32_of(v)
+         };
+         let (mut lo, mut hi) = (word(self, 0)?, word(self, 1)?);
+@@ -3890,7 +4224,8 @@ impl<'a> Lower<'a> {
+         // say) is the ballot of the lanes that are there: all of them, where two exchanging
+         // host waves know every lane runs that block.
+         let made = self.def_block.get(&lo).copied();
+-        let whole = self.exchange.is_some() && !self.local && made.is_none_or(|b| self.all_lanes(b));
++        let whole =
++            self.exchange.is_some() && !self.local && made.is_none_or(|b| self.all_lanes(b));
+         if !self.x.st.active.contains(&lo) && !whole {
+             if self.exchange.is_some() && !self.local {
+                 need(made.unwrap_or(0));
+@@ -3926,7 +4261,9 @@ impl<'a> Lower<'a> {
+                         if !self.local_ok && !self.local_any {
+                             return Err("a lane mask read as data in a half-wave");
+                         }
+-                    } else if !self.exchange.as_ref().is_some_and(|e| e.1) && !b.is_none_or(|b| self.all_lanes(b)) {
++                    } else if !self.exchange.as_ref().is_some_and(|e| e.1)
++                        && !b.is_none_or(|b| self.all_lanes(b))
++                    {
+                         // (a group of 32 or fewer has no other half to exchange with)
+                         need(b.unwrap_or(0));
+                         return Err(DIVERGENT_MASK_EXCHANGE);
+@@ -4348,8 +4685,12 @@ impl<'a> Lower<'a> {
+             // A product is not 0 only where one factor is 0 and the other an
+             // infinity or no number: never of a value with itself, nor of two
+             // finite ones, and only where the finite one of two is 0.
+-            let (fa, fb) = (self.s.m.bounded(a, 12).is_some(), self.s.m.bounded(b, 12).is_some());
+-            let not_zero = |l: &Self, x: V| l.s.m.float_k(x).is_some_and(|k| k != 0.0 && k.is_finite());
++            let (fa, fb) = (
++                self.s.m.bounded(a, 12).is_some(),
++                self.s.m.bounded(b, 12).is_some(),
++            );
++            let not_zero =
++                |l: &Self, x: V| l.s.m.float_k(x).is_some_and(|k| k != 0.0 && k.is_finite());
+             if a == b || fa && fb || not_zero(self, a) || not_zero(self, b) {
+                 return m;
+             }
+@@ -4491,7 +4832,14 @@ impl<'a> Lower<'a> {
+             // past them)
+             let waves = cs.threads.iter().product::<u32>() / 64;
+             let i32t = self.s.t.i32;
+-            let flat = self.s.op(e, "flattenedThreadIdInGroup.i32", Attr::ReadNone, i32t, 96, &[]);
++            let flat = self.s.op(
++                e,
++                "flattenedThreadIdInGroup.i32",
++                Attr::ReadNone,
++                i32t,
++                96,
++                &[],
++            );
+             let last = self.s.m.i32(waves - 1);
+             let past = self.s.m.cmp(e, pred::IUGT, flat, last);
+             let n = self.s.m.select(e, past, last, flat);
+@@ -4503,8 +4851,22 @@ impl<'a> Lower<'a> {
+         self.group_sync(e);
+         let one = self.s.m.i32(1);
+         let (sum, unsigned) = (self.s.m.i8(0), self.s.m.i8(1));
+-        let count = self.s.op(e, "waveActiveOp.i32", Attr::NoUnwind, i32t, 119, &[one, sum, unsigned]);
+-        let rank = self.s.op(e, "wavePrefixOp.i32", Attr::NoUnwind, i32t, 121, &[one, sum, unsigned]);
++        let count = self.s.op(
++            e,
++            "waveActiveOp.i32",
++            Attr::NoUnwind,
++            i32t,
++            119,
++            &[one, sum, unsigned],
++        );
++        let rank = self.s.op(
++            e,
++            "wavePrefixOp.i32",
++            Attr::NoUnwind,
++            i32t,
++            121,
++            &[one, sum, unsigned],
++        );
+         let kw = self.s.m.i32(w);
+         let full = self.s.m.cmp(e, pred::EQ, count, kw);
+         let first = self.s.m.cmp(e, pred::EQ, rank, zero);
+@@ -4514,7 +4876,14 @@ impl<'a> Lower<'a> {
+         let add = self.s.m.select(e, first, take, zero);
+         let ptr = self.s.m.element(e, lds, k);
+         let old = self.s.m.atomic(e, Rmw::Add, ptr, add);
+-        let found = self.s.op(e, "waveReadLaneFirst.i32", Attr::NoUnwind, i32t, 118, &[old]);
++        let found = self.s.op(
++            e,
++            "waveReadLaneFirst.i32",
++            Attr::NoUnwind,
++            i32t,
++            118,
++            &[old],
++        );
+         let low_mask = self.s.m.i32(0xffff);
+         let low = self.s.m.bin(e, Bin::And, found, low_mask);
+         let past = self.s.m.bin(e, Bin::LShr, found, sixteen);
+@@ -4535,9 +4904,25 @@ impl<'a> Lower<'a> {
+             let rank = self.wave_rank.expect("made with the base");
+             return self.s.m.bin(e, Bin::Add, base, rank);
+         }
+-        let lane = self.s.op(e, "waveGetLaneIndex", Attr::ReadOnly, i32t, 111, &[]);
+-        let flat = self.s.op(e, "flattenedThreadIdInGroup.i32", Attr::ReadNone, i32t, 96, &[]);
+-        let first = self.s.op(e, "waveReadLaneFirst.i32", Attr::NoUnwind, i32t, 118, &[flat]);
++        let lane = self
++            .s
++            .op(e, "waveGetLaneIndex", Attr::ReadOnly, i32t, 111, &[]);
++        let flat = self.s.op(
++            e,
++            "flattenedThreadIdInGroup.i32",
++            Attr::ReadNone,
++            i32t,
++            96,
++            &[],
++        );
++        let first = self.s.op(
++            e,
++            "waveReadLaneFirst.i32",
++            Attr::NoUnwind,
++            i32t,
++            118,
++            &[flat],
++        );
+         let wave = self.s.wave_size.unwrap_or(32);
+         let mask = self.s.m.i32(!(wave - 1));
+         let base = self.s.m.bin(e, Bin::And, first, mask);
+@@ -4578,7 +4963,9 @@ impl<'a> Lower<'a> {
+             _ => Vec::new(),
+         };
+         for op in ops {
+-            let Operand::Scalar { code, .. } = op else { continue };
