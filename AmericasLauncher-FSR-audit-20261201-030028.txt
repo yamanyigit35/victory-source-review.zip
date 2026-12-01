@@ -1,0 +1,1004 @@
+﻿========== AMERICAS LAUNCHER / FSR KAYNAK DENETIMI ==========
+Tarih: 2026-12-01 03:00:28
+Launcher: C:\Users\yigit\AppData\Local\AmericasLauncher
+
+========== LAUNCHER KLASORU ==========
+config.json | 1975 byte | 11/30/2026 19:22:28
+launch-options.json | 21 byte | 11/28/2026 02:12:24
+
+========== CALISAN LAUNCHER / VICTORY SURECLERI ==========
+
+========== KAYNAK KLASORLERI ==========
+
+######## cgbj ########
+Yol: C:\Users\yigit\AppData\Local\AmericasLauncher\sources\cgbj
+--- GIT BRANCH / HEAD ---
+main
+42b95b9
+--- GIT STATUS ---
+## main...origin/main
+--- SON 10 COMMIT ---
+42b95b9 2026-11-27 gpu: a caller waiting for a dead worker's pipeline asks for its rescue; refusals follow the translator and driver
+
+--- COMMIT EDILMEMIS DEGISIKLIK OZETI ---
+
+--- BILINEN DOSYALAR ---
+scripts\play-foxhound.ps1 | YOK
+victory-settings.txt | YOK
+victory.toml | YOK
+crates\victory-gpu\src\streamline.rs | YOK
+crates\victory-gpu\src\streamline\fsr.rs | YOK
+crates\victory-gpu\src\streamline\fsr4.rs | YOK
+crates\victory-hle\src\modules\fidelityfx.rs | YOK
+apps\victory\src\run.rs | 24093 byte | 11/28/2026 02:32:03
+target\release\victory.exe | 11567616 byte | 11/28/2026 02:33:24
+SHA256: 6EA90CF6BDC2761A10FF715851EBA79CE5CF0C3975C79363CF0DE038C6A49818
+
+--- STREAMLINE KLASORUNDEKI DOSYALAR ---
+Streamline klasoru bulunamadi.
+
+######## custom ########
+Yol: C:\Users\yigit\AppData\Local\AmericasLauncher\sources\custom
+--- GIT BRANCH / HEAD ---
+main
+e1f2eb6
+--- GIT STATUS ---
+## main...origin/main
+--- SON 10 COMMIT ---
+e1f2eb6 2026-11-28 Update README.md
+568c5e5 2026-11-28 Merge branch 'pr1880' into try809
+76a5311 2026-11-28 Merge branch 'pr1891' into try809
+0e2a834 2026-11-28 Merge branch 'pr1885' into try809
+afa2956 2026-11-28 Merge branch 'pr1860' into try809
+39d603a 2026-11-28 Merge branch 'pr809' into try809
+d148613 2026-11-28 Shaders: the reflections' programs are left out of the wave-wide fallback by default
+532127a 2026-11-29 shader: s_min and s_max set SCC to their comparison
+0338ec6 2026-11-28 Play: the reflection estimate is off by default
+6bb83a7 2026-11-28 Shaders: preserve symbolic lane provenance in whole-wave sections
+
+--- COMMIT EDILMEMIS DEGISIKLIK OZETI ---
+
+--- BILINEN DOSYALAR ---
+scripts\play-foxhound.ps1 | 16713 byte | 11/29/2026 08:16:02
+  Ilgili ayar satirlari:
+  6: #   .\scripts\play-foxhound.ps1 -Exe ... -Dlss balanced -FrameGen
+  9: #   .\scripts\play-foxhound.ps1 -Exe ... -More @{VICTORY_AMBIENT_SPECULAR='0'}   add or override switches
+  16: # %LOCALAPPDATA%\victory\logs. Every VICTORY_... switch is described in a comment where the code reads it.
+  27: [switch]$FrameGen,
+  28: # Frames shown for each one rendered with -FrameGen: 2 to 6 (more than 2 needs an RTX 50; the layer asks the
+  30: [ValidateRange(2, 6)][int]$FrameGenX = 2,
+  32: # and changes its amount while playing. Only with -FrameGenReady now: ready but off, Streamline's swap chain
+  34: [switch]$FrameGenReady,
+  36: [switch]$NoFrameGenReady,
+  37: # Which frame generation: auto (DLSS Frame Generation where it runs, else AMD's FSR 3), dlss, or fsr (FSR 3
+  38: # even on an RTX 40/50; 2X only). FSR 3 needs AMD's FidelityFX DLLs (VICTORY_FIDELITYFX_DIR, else
+  39: # amd-sdk\FidelityFX\bin here, where Get-AMD-FSR.cmd puts them) and, on Series X, DLSS for the upscaling (the title's own takes Series S sizes).
+  40: [ValidateSet('auto', 'dlss', 'fsr')][string]$FgType = 'auto',
+  41: # Frames begin every 1/Fps s whatever the title asks (it asks 1/30). 1000, the default: no cap, a frame
+  43: [ValidateRange(1, 1000)][int]$Fps = 1000,
+  44: # -Fps also gives the title its own frame rate (VICTORY_FRAME_INTERVAL_MS), so that its simulation steps by the
+  46: # ran fast. -FixedStep: our clock alone (VICTORY_FRAME_INTERVAL_US), as before.
+  48: # Every shader and the loading pipelines made first (`victory preload`), then the game; the F1 menu's
+  49: # PRELOAD SHADERS starts this again with it.
+  54: # The F1 menu's "PRELOAD SHADERS" restarts this with -Preload (and VICTORY_PRELOAD=1, read here before the
+  56: $preload = $Preload -or $env:VICTORY_PRELOAD -eq '1'
+  57: # What the F1 menu saved: its own choices (VICTORY_MENU_...) stand in for this script's options, and its
+  63: if ($line -match '^\s*(VICTORY_[A-Z0-9_]+)\s*=(.*)$') { $menu[$Matches[1]] = $Matches[2].Trim() }
+  66: $fpsWanted = $Fps
+  67: if ($menu.Contains('VICTORY_MENU_CONSOLE')) { $SeriesS = $menu['VICTORY_MENU_CONSOLE'] -eq 'series-s' }
+  68: if ($menu['VICTORY_MENU_RES'] -in '1440', '1080to1440', '4k') { $Res = $menu['VICTORY_MENU_RES'] }
+  69: if ($menu['VICTORY_MENU_DLSS'] -in 'off', 'dlaa', 'quality', 'balanced', 'performance') { $Dlss = $menu['VICTORY_MENU_DLSS'] }
+  70: $timesWanted = $FrameGenX
+  71: if ($menu.Contains('VICTORY_MENU_FRAMEGEN')) {
+  73: $FrameGen = $menu['VICTORY_MENU_FRAMEGEN'] -match '^[1-6]$'
+  74: if ($menu['VICTORY_MENU_FRAMEGEN'] -match '^[2-6]$') { $timesWanted = [int]$menu['VICTORY_MENU_FRAMEGEN'] }
+  76: if ($menu['VICTORY_MENU_FG_TYPE'] -in 'auto', 'dlss', 'fsr') { $FgType = $menu['VICTORY_MENU_FG_TYPE'] }
+  77: if ($menu['VICTORY_MENU_FPS'] -match '^\d+$' -and [int]$menu['VICTORY_MENU_FPS'] -ge 1 -and [int]$menu['VICTORY_MENU_FPS'] -le 1000) { $fpsWanted = [int]$menu['VICTORY_MENU_FPS'] }
+  80: VICTORY_THIN = '1'; VICTORY_JOIN_PARTS = '8'; VICTORY_RELAY = '2'; VICTORY_RELAY_COPY = '1'; VICTORY_WIDE_BACK = '1'
+  81: VICTORY_CARD_REHASH_RUNS = '1'; VICTORY_JOIN_COPIES = '1'; VICTORY_CARD_STEPS = '2'
+  82: # Not VICTORY_CARD_AWAKE (a compute job kept running between submissions): slower in the game, 17.4 fps against
+  83: # 19.0 on an RTX 4070 Ti SUPER, and it held a menu back (#771). -More @{VICTORY_CARD_AWAKE='1'} turns it on.
+  84: VICTORY_CARD_BUFFERS_MIN_KB = '64'; VICTORY_INDIRECT_WINDOW = '1'; VICTORY_INDIRECT_BATCH = '2'
+  85: VICTORY_UPLOAD_AHEAD = '1'; VICTORY_SHOW_AFTER = '1'; VICTORY_MAP_THREADS = '1'
+  86: # Shader writes into big write-combined copies stay on the card (-5 ms a frame)
+  87: VICTORY_WC_NO_BACK = '1'; VICTORY_WC_NO_BACK_MIN_KB = '1024'
+  89: VICTORY_SOFT_VIEWS = 'copies'
+  91: VICTORY_TEXTURE_POOL = '1'; VICTORY_RIPE_BLOCKS = '0'; VICTORY_TEXTURE_NO_WAIT = '1'; VICTORY_TEXTURE_CATCHUP = '0'
+  92: VICTORY_TEXTURE_STAGE_MS = '32'; VICTORY_LEVELS_ON_DEMAND = '0'
+  93: VICTORY_PRELUDE_UPLOADS = '1'; VICTORY_SHOW_NEW_LATER = '1'; VICTORY_POOL_SMALL = '0'; VICTORY_TABLED_REREAD = '1'
+  94: VICTORY_QUEUE_HOST_TEXTURES = '0'
+  96: VICTORY_HEAP_SYNC_FIRST = '1'; VICTORY_SYNC_IN_PLACE = '1'; VICTORY_SPANS_QUICK = '1'; VICTORY_SYNC_FINE = '1'
+  97: VICTORY_HEAP_SYNC_AT_SUBMIT = '1'
+  99: VICTORY_AMBIENT = '0.8'; VICTORY_AMBIENT_AIR = '1.5'; VICTORY_AMBIENT_SPECULAR = '1'
+  101: VICTORY_EARLY_DEPTH = '1'
+  104: VICTORY_LEAVE_OUT = '02384a60fda6f2d0,731a39171b568298'
+  106: VICTORY_PIPELINE_BOOK = '1'
+  110: VICTORY_PIPELINE_LOWEST = '0'; VICTORY_PIPELINE_WORKERS = '12'; VICTORY_PIPELINE_SLOW = '0'
+  112: VICTORY_SLOT_EVICT = '1'
+  113: VICTORY_ALLOCATOR_TRIM = '1'
+  114: VICTORY_BUDGET_PACK = '1'
+  117: if ($Res -eq '1440') { $settings.VICTORY_NATIVE_1440P = '1' }
+  118: elseif ($Res -eq '1080to1440') { $settings.VICTORY_RENDER_1080P = '1' }
+  121: # NVIDIA's files: where VICTORY_STREAMLINE_DIR says, else where Get-NVIDIA-DLSS.cmd puts them.
+  122: $sl = if ($env:VICTORY_STREAMLINE_DIR) { $env:VICTORY_STREAMLINE_DIR } else { Join-Path $repo 'nvidia-sdk\Streamline\bin\x64' }
+  126: $settings.VICTORY_DLSS = '1'; $settings.VICTORY_DLSS_MODE = $Dlss; $settings.VICTORY_STREAMLINE_DIR = $sl
+  127: if ($FrameGen) { $settings.VICTORY_FRAMEGEN = '1'; $settings.VICTORY_FRAMEGEN_X = [string]$timesWanted }
+  128: elseif ($FrameGenReady -and -not $NoFrameGenReady) { $settings.VICTORY_FRAMEGEN = '1'; $settings.VICTORY_FRAMEGEN_X = '0' }   # ready, off
+  132: if ($settings.VICTORY_FRAMEGEN -eq '1') {
+  133: $settings.VICTORY_TEXTURE_ROOM_PERCENT = if ($FrameGen -and $timesWanted -gt 2) { '74' } elseif ($FrameGen) { '80' } else { '86' }
+  137: Write-Host "repository folder fetches them from NVIDIA once (about 70 MB); VICTORY_STREAMLINE_DIR names another folder."
+  140: # AMD FSR 3 frame generation: made ready as DLSS Frame Generation is (on, or ready and off for the F1 menu).
+  141: # auto: the layer uses it only where DLSS Frame Generation does not run; fsr: DLSS Frame Generation is not asked.
+  142: if ($FgType -ne 'dlss' -and ($FrameGen -or ($FrameGenReady -and -not $NoFrameGenReady))) {
+  143: $fx = if ($env:VICTORY_FIDELITYFX_DIR) { $env:VICTORY_FIDELITYFX_DIR } else { Join-Path $repo 'amd-sdk\FidelityFX\bin' }
+  148: $settings.VICTORY_FSR_FRAMEGEN = '1'; $settings.VICTORY_FIDELITYFX_DIR = $fx
+  149: if (-not (Test-Path (Join-Path $fx 'amd_fidelityfx_framegeneration_dx12.dll'))) {
+  150: Write-Host "No AMD FSR 3 files in ${fx}: Get-AMD-FSR.cmd in the repository's folder fetches them from AMD (about"
+  151: Write-Host '30 MB, once). Needed only on cards without DLSS frame generation, or with FSR 3 chosen in F1.'
+  153: if ($FgType -eq 'fsr') { $settings.Remove('VICTORY_FRAMEGEN') }
+  154: if (-not $settings.VICTORY_FRAMEGEN_X) { $settings.VICTORY_FRAMEGEN_X = if ($FrameGen) { [string]$timesWanted } else { '0' } }
+  155: if (-not $settings.VICTORY_TEXTURE_ROOM_PERCENT) { $settings.VICTORY_TEXTURE_ROOM_PERCENT = if ($FrameGen) { '80' } else { '86' } }
+  157: if ($FixedStep) { $settings.VICTORY_FRAME_INTERVAL_US = [string][int][math]::Round(1000000 / $fpsWanted) }
+  158: elseif ($fpsWanted -ge 1000) {
+  161: $settings.VICTORY_FRAME_INTERVAL_MS = '0'; $settings.VICTORY_TITLE_FPS = '59'
+  163: else { $settings.VICTORY_FRAME_INTERVAL_MS = ([math]::Round(1000 / $fpsWanted, 3)).ToString([Globalization.CultureInfo]::InvariantCulture) }
+  165: if ($k -like 'VICTORY_MENU_*') { continue }
+  172: $settings.VICTORY_MENU_CONSOLE = $console
+  173: $settings.VICTORY_MENU_RES = $Res
+  174: $settings.VICTORY_MENU_DLSS = if ($settings.VICTORY_DLSS -eq '1') { $Dlss } else { 'off' }
+  175: $settings.VICTORY_MENU_FRAMEGEN = if ($settings.VICTORY_FRAMEGEN -eq '1' -or $settings.VICTORY_FSR_FRAMEGEN -eq '1') { [string]$settings.VICTORY_FRAMEGEN_X } else { '0' }
+  176: $settings.VICTORY_MENU_FG_TYPE = $FgType
+  177: $settings.VICTORY_MENU_FPS = [string]$fpsWanted
+  178: $settings.VICTORY_MENU_FILE = $menuFile
+  179: $settings.VICTORY_MENU_PLAY = $MyInvocation.MyCommand.Path
+  180: $settings.VICTORY_MENU_ARGS = "-Exe '$($Exe -replace "'", "''")' -Build $Build$(if ($FrameGenReady -and -not $NoFrameGenReady) { ' -FrameGenReady' })$(if ($FixedStep) { ' -FixedStep' })"
+  182: $victory = Join-Path $repo "target\$Build\victory.exe"
+  187: Push-Location $repo
+  199: $paths = 'VICTORY_CONFIG', 'VICTORY_GAME_DIR', 'VICTORY_CACHE_DIR', 'VICTORY_DATA_DIR', 'VICTORY_STREAMLINE_DIR', 'VICTORY_FIDELITYFX_DIR'
+  200: Get-ChildItem Env:VICTORY_* -ErrorAction SilentlyContinue | Where-Object { $_.Name -notin $paths } | ForEach-Object { Remove-Item "Env:$($_.Name)" }
+  208: Push-Location $repo   # victory.toml is read from here
+  212: Write-Host 'Preloading shaders before the game starts. This takes a while (see the lines below).'
+  222: Push-Location $repo
+victory-settings.txt | YOK
+victory.toml | YOK
+crates\victory-gpu\src\streamline.rs | 129512 byte | 11/29/2026 08:16:02
+crates\victory-gpu\src\streamline\fsr.rs | 40449 byte | 11/29/2026 08:16:02
+crates\victory-gpu\src\streamline\fsr4.rs | YOK
+crates\victory-hle\src\modules\fidelityfx.rs | 21132 byte | 11/28/2026 05:05:20
+apps\victory\src\run.rs | 38233 byte | 11/29/2026 08:16:02
+target\release\victory.exe | 12490752 byte | 11/29/2026 08:16:49
+SHA256: 2F4C0C444B37E67AECF2C63BFDD5E89ADAEDE7B9A2ABFFF86AE9AE07E9FF4863
+
+--- STREAMLINE KLASORUNDEKI DOSYALAR ---
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\custom\crates\victory-gpu\src\streamline\abi.rs
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\custom\crates\victory-gpu\src\streamline\fsr.rs
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\custom\crates\victory-gpu\src\streamline\plan.rs
+
+--- FSR / FRAMEGEN / SWAPCHAIN KOD ESLESMELERI ---
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\custom\crates\victory-gpu\src\streamline\fsr.rs:5: //! - `VICTORY_FSR_FRAMEGEN=1`: our swap chain is FidelityFX's frame
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\custom\crates\victory-gpu\src\streamline\fsr.rs:12: //!   and `amd_fidelityfx_framegeneration_dx12.dll` (AMD's signed DLLs of the
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\custom\crates\victory-gpu\src\streamline\fsr.rs:35: const FRAMEGEN: &str = "amd_fidelityfx_framegeneration_dx12.dll";
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\custom\crates\victory-gpu\src\streamline\fsr.rs:37: // Structure types (ffx_api.h, ffx_framegeneration.h, ffx_api_dx12.h,
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\custom\crates\victory-gpu\src\streamline\fsr.rs:38: // ffx_api_framegeneration_dx12.h of FidelityFX SDK 2.x).
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\custom\crates\victory-gpu\src\streamline\fsr.rs:44: /// `ffxCreateContextDescFrameGenerationHudless` (a header and one format, laid
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\custom\crates\victory-gpu\src\streamline\fsr.rs:60: /// Dispatch flag: draws the tear and pacing lines (`VICTORY_FSR_FRAMEGEN_DEBUG=1`).
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\custom\crates\victory-gpu\src\streamline\fsr.rs:190: struct CreateFrameGeneration {
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\custom\crates\victory-gpu\src\streamline\fsr.rs:204: type FrameGenerationCallback = unsafe extern "C" fn(params: *mut Header, user: *mut c_void) -> u32;
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\custom\crates\victory-gpu\src\streamline\fsr.rs:207: struct ConfigureFrameGeneration {
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\custom\crates\victory-gpu\src\streamline\fsr.rs:212: frame_generation_callback: Option<FrameGenerationCallback>,
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\custom\crates\victory-gpu\src\streamline\fsr.rs:305: /// `VICTORY_FSR_FRAMEGEN=1`.
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\custom\crates\victory-gpu\src\streamline\fsr.rs:307: std::env::var("VICTORY_FSR_FRAMEGEN").is_ok_and(|v| v.trim() == "1")
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\custom\crates\victory-gpu\src\streamline\fsr.rs:435: let swap_chain = unsafe { IDXGISwapChain4::from_raw(made) };
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\custom\crates\victory-gpu\src\streamline\fsr.rs:476: let mut off = ConfigureFrameGeneration {
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\custom\crates\victory-gpu\src\streamline\fsr.rs:683: let mut configure = ConfigureFrameGeneration {
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\custom\crates\victory-gpu\src\streamline\fsr.rs:739: let mut create = CreateFrameGeneration {
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\custom\crates\victory-gpu\src\streamline\fsr.rs:782: /// `VICTORY_FSR_FRAMEGEN_DEBUG=1`: tear and pacing lines drawn.
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\custom\crates\victory-gpu\src\streamline\fsr.rs:786: if std::env::var("VICTORY_FSR_FRAMEGEN_DEBUG").is_ok_and(|v| v.trim() == "1") {
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\custom\crates\victory-gpu\src\streamline\fsr.rs:890: assert_eq!(size_of::<CreateFrameGeneration>(), 40);
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\custom\crates\victory-gpu\src\streamline\fsr.rs:892: assert_eq!(std::mem::offset_of!(ConfigureFrameGeneration, hudless_color), 64);
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\custom\crates\victory-gpu\src\streamline\fsr.rs:893: assert_eq!(std::mem::offset_of!(ConfigureFrameGeneration, generation_rect), 120);
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\custom\crates\victory-gpu\src\streamline\fsr.rs:894: assert_eq!(std::mem::offset_of!(ConfigureFrameGeneration, frame_id), 136);
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\custom\crates\victory-gpu\src\streamline\fsr.rs:895: assert_eq!(size_of::<ConfigureFrameGeneration>(), 144);
+
+######## Dexnom ########
+Yol: C:\Users\yigit\AppData\Local\AmericasLauncher\sources\Dexnom
+--- GIT BRANCH / HEAD ---
+main
+4ad8692
+--- GIT STATUS ---
+## main...origin/main
+--- SON 10 COMMIT ---
+4ad8692 2026-11-27 Revise README header and project description
+
+--- COMMIT EDILMEMIS DEGISIKLIK OZETI ---
+
+--- BILINEN DOSYALAR ---
+scripts\play-foxhound.ps1 | YOK
+victory-settings.txt | YOK
+victory.toml | YOK
+crates\victory-gpu\src\streamline.rs | YOK
+crates\victory-gpu\src\streamline\fsr.rs | YOK
+crates\victory-gpu\src\streamline\fsr4.rs | YOK
+crates\victory-hle\src\modules\fidelityfx.rs | 27894 byte | 11/28/2026 05:13:47
+apps\victory\src\run.rs | 15945 byte | 11/28/2026 05:13:47
+target\release\victory.exe | 11615744 byte | 11/28/2026 05:14:29
+SHA256: 08C12DED5A435CC1188E053BA0970B008C550AAB90AAAB4B3A1619CE90B9A506
+
+--- STREAMLINE KLASORUNDEKI DOSYALAR ---
+Streamline klasoru bulunamadi.
+
+######## nvidia ########
+Yol: C:\Users\yigit\AppData\Local\AmericasLauncher\sources\nvidia
+--- GIT BRANCH / HEAD ---
+hero-lead-self-guard-20261130-220813
+a4d05e7f
+--- GIT STATUS ---
+## hero-lead-self-guard-20261130-220813
+ M apps/victory/src/run.rs
+ M crates/victory-gpu/build.rs
+ M crates/victory-gpu/src/host/menu.rs
+ M crates/victory-gpu/src/lib.rs
+ M crates/victory-gpu/src/list.rs
+ M crates/victory-gpu/src/pipeline.rs
+ M crates/victory-gpu/src/pipeline/host.rs
+ M crates/victory-gpu/src/resource.rs
+ M crates/victory-gpu/src/shader_cache.rs
+ M crates/victory-gpu/src/streamline.rs
+ M crates/victory-gpu/src/streamline/fsr.rs
+ M crates/victory-gpu/src/texture.rs
+ M crates/victory-hle/src/modules/fidelityfx.rs
+ M crates/victory-hle/src/modules/gameinput.rs
+ M crates/victory-hle/src/modules/lifecycle.rs
+ M crates/victory-shader/Cargo.toml
+ M crates/victory-shader/build.rs
+ M crates/victory-shader/src/emit/container.rs
+ M crates/victory-shader/src/emit/host.rs
+ M crates/victory-shader/src/emit/intersect.rs
+ M crates/victory-shader/src/emit/lower.rs
+ M crates/victory-shader/src/emit/mod.rs
+ M crates/victory-shader/src/emit/shader.rs
+ M crates/victory-shader/src/emit/size_tests.rs
+ M crates/victory-shader/src/emit/validator.rs
+ M crates/victory-shader/src/emit/waterfall_tests.rs
+ M crates/victory-shader/src/lib.rs
+ M scripts/play-foxhound.ps1
+?? README.txt
+?? backup-fsr4-before-20261129-221856/
+?? backup-fsr4-stage2a/
+?? backup-fsr4-stage2b-before-20261129-232326/
+?? backup-validator-gate-20261128-052143/
+?? bindings.ini
+?? crates/victory-gpu/src/list.rs.before-upload-guard-20261201-013511.bak
+?? crates/victory-gpu/src/pipeline.rs.before-linked-pipeline-20261129-154850.bak
+?? crates/victory-gpu/src/pipeline/host.rs.bak-20261129-164009
+?? crates/victory-gpu/src/pipeline/host.rs.before-compute-pso-log-20261129-163237.bak
+?? crates/victory-gpu/src/pipeline/host.rs.before-linked-pipeline-20261129-154850.bak
+?? crates/victory-gpu/src/resource.rs.before-20261130-220813.bak
+?? crates/victory-gpu/src/shader_cache.rs.before-linked-validator-20261129-151800.bak
+?? crates/victory-gpu/src/streamline/fsr4.rs
+?? crates/victory-gpu/src/streamline/fsr4.rs.fsr4diag-20261130-002722.bak
+?? crates/victory-gpu/src/texture.rs.before-20261130-220813.bak
+?? crates/victory-gpu/src/texture.rs.before-prelude-resource-20261201-013918.bak
+?? crates/victory-gpu/src/texture.rs.before-upload-guard-20261201-013511.bak
+?? crates/victory-gpu/src/texture.rs.before-write-submitted-cleanup-20261201-014101.bak
+?? crates/victory-hle/src/modules/fidelityfx.rs.fsr4diag-20261130-002722.bak
+?? crates/victory-hle/src/modules/mnk.rs
+?? crates/victory-shader/src/emit/bitcode/opt.rs.backup-distinct-handles-20261130-020635
+?? crates/victory-shader/src/emit/container.rs.before-pr2398-linked-20261129-153844.bak
+?? crates/victory-shader/src/emit/host.rs.backup-pso-trace-20261130-012003
+?? crates/victory-shader/src/emit/lower.rs.backup-entry-cache-20261130-010659
+?? crates/victory-shader/src/emit/lower.rs.backup-size-diagnostics-20261130-024138
+?? crates/victory-shader/src/emit/lower.rs.backup-wave-size-handle-20261130-022346
+?? crates/victory-shader/src/emit/lower.rs.backup-wave-size-idxen-20261130-024917
+?? crates/victory-shader/src/emit/lower.rs.backup-wave-size-raw-srv-20261130-023150
+?? crates/victory-shader/src/emit/lower.rs.backup-wave-size-stride-20261130-023821
+?? crates/victory-shader/src/emit/lower.rs.before-amd-handle-fix-20261128-033734.bak
+?? crates/victory-shader/src/emit/lower.rs.before-amd-size-handle-20261130-164002.bak
+?? crates/victory-shader/src/emit/lower.rs.before-lower-route-fix-20261129-153048.bak
+?? crates/victory-shader/src/emit/lower.rs.before-pr1213-20261130-172350.bak
+?? crates/victory-shader/src/emit/lower.rs.before-pr2398-prune-api-20261129-152854.bak
+?? crates/victory-shader/src/emit/lower.rs.before-size-handles-20261129-101154.bak
+?? crates/victory-shader/src/emit/mod.rs.before-linked-thread-retry-20261129-154043.bak
+?? crates/victory-shader/src/emit/mod.rs.before-pr2398-linked-20261129-153844.bak
+?? crates/victory-shader/src/emit/mod.rs.before-track-arg-fix-20261129-153927.bak
+?? crates/victory-shader/src/emit/shader.rs.before-pr1213-20261130-172350.bak
+?? crates/victory-shader/src/emit/shader.rs.before-uniform-size-handle-20261130.bak
+?? crates/victory-shader/src/emit/size_tests.rs.20261129-113146.bak
+?? crates/victory-shader/src/emit/size_tests.rs.backup-both-constant-offsets-20261130-015435
+?? crates/victory-shader/src/emit/size_tests.rs.backup-both-live-one-store-20261130-020126
+?? crates/victory-shader/src/emit/size_tests.rs.backup-constant-srv-offset-20261130-015203
+?? crates/victory-shader/src/emit/size_tests.rs.backup-dimensions-context-20261130-015910
+?? crates/victory-shader/src/emit/size_tests.rs.backup-distinct-handles-20261130-020635
+?? crates/victory-shader/src/emit/size_tests.rs.backup-dxc-dynamic-20261130-021130
+?? crates/victory-shader/src/emit/size_tests.rs.backup-dxc-reference-20261130-021020
+?? crates/victory-shader/src/emit/size_tests.rs.backup-dxil-dump-20261130-012300
+?? crates/victory-shader/src/emit/size_tests.rs.backup-fixed-dims-dynamic-load-20261130-021654
+?? crates/victory-shader/src/emit/size_tests.rs.backup-getdimensions-only-20261130-015742
+?? crates/victory-shader/src/emit/size_tests.rs.backup-inplace-validator-20261130-015009
+?? crates/victory-shader/src/emit/size_tests.rs.backup-no-getdimensions-20261130-015531
+?? crates/victory-shader/src/emit/size_tests.rs.backup-no-getdimensions-20261130-015646
+?? crates/victory-shader/src/emit/size_tests.rs.backup-same-index-ssa-20261130-022014
+?? crates/victory-shader/src/emit/size_tests.rs.backup-signed-dxil-test-20261130-014203
+?? crates/victory-shader/src/emit/size_tests.rs.backup-split-handle-pso-20261130-021545
+?? crates/victory-shader/src/emit/size_tests.rs.backup-srv-dynamic-pso-20261130-021336
+?? crates/victory-shader/src/emit/size_tests.rs.backup-structured-dump-20261130-014518
+?? crates/victory-shader/src/emit/size_tests.rs.backup-two-dynamic-srv-20261130-021850
+?? crates/victory-shader/src/emit/size_tests.rs.backup-uav-dynamic-pso-20261130-021409
+?? crates/victory-shader/src/emit/size_tests.rs.backup-uav-offset-pso-20261130-015307
+?? crates/victory-shader/src/emit/size_tests.rs.backup-uav-offset-pso-corrected-20261130-015339
+?? crates/victory-shader/src/emit/size_tests.rs.before-distinct-values-test-20261130-182755.bak
+?? crates/victory-shader/src/emit/size_tests.rs.before-dxil-dump-20261130-180133.bak
+?? crates/victory-shader/src/emit/size_tests.rs.before-loaded-offset-test-20261130-184432.bak
+?? crates/victory-shader/src/emit/size_tests.rs.before-no-size-test-20261130-181432.bak
+?? crates/victory-shader/src/emit/size_tests.rs.before-offset-size-test-20261130-183106.bak
+?? crates/victory-shader/src/emit/size_tests.rs.before-reversed-store-test-20261130-182424.bak
+?? crates/victory-shader/src/emit/size_tests.rs.before-same-size-value-20261130-182920.bak
+?? crates/victory-shader/src/emit/size_tests.rs.before-single-live-store-20261130-184114.bak
+?? crates/victory-shader/src/emit/size_tests.rs.before-size-index-fix-20261130-181922.bak
+?? crates/victory-shader/src/emit/size_tests.rs.before-size-only-test-20261130-181809.bak
+?? crates/victory-shader/src/emit/size_tests.rs.before-swapped-values-20261130-182622.bak
+?? crates/victory-shader/src/emit/size_tests.rs.before-two-loaded-values-20261130-183210.bak
+?? crates/victory-shader/src/emit/size_tests.rs.before-two-store-test-20261130-182110.bak
+?? crates/victory-shader/src/emit/waterfall_tests.rs.20261129-113146.bak
+?? crates/victory-shader/src/emit/waterfall_tests.rs.backup-warp-only-20261130-012134
+?? game_dir.txt
+?? install-validator-ffi-fix.ps1
+?? return
+?? scripts/play-foxhound.ps1.before-exitcode-20261128-184741
+--- SON 10 COMMIT ---
+a4d05e7f 2026-11-27 Credits: mikan123pro tested save sharing with their save (discussion #520)
+9a7cd87a 2026-11-27 Credits: DueTonight tested save sharing with their save (discussion #520)
+c1cbdc9d 2026-11-27 Save sharing in the F1 menu, restarts keep their options, DLSS fixes, monitor's card
+64d4931b 2026-11-27 Water light on, PS4 pads, F1 menu saves at once, long-session memory, memory switches
+
+--- COMMIT EDILMEMIS DEGISIKLIK OZETI ---
+ apps/victory/src/run.rs                           |   12 +-
+ crates/victory-gpu/build.rs                       |   50 +
+ crates/victory-gpu/src/host/menu.rs               |  556 ++++++--
+ crates/victory-gpu/src/lib.rs                     |   39 +
+ crates/victory-gpu/src/list.rs                    |    3 +
+ crates/victory-gpu/src/pipeline.rs                |  196 +++
+ crates/victory-gpu/src/pipeline/host.rs           |   69 +-
+ crates/victory-gpu/src/resource.rs                |    2 +-
+ crates/victory-gpu/src/shader_cache.rs            |   94 ++
+ crates/victory-gpu/src/streamline.rs              |   25 +-
+ crates/victory-gpu/src/streamline/fsr.rs          |    6 +-
+ crates/victory-gpu/src/texture.rs                 |  186 ++-
+ crates/victory-hle/src/modules/fidelityfx.rs      |  110 ++
+ crates/victory-hle/src/modules/gameinput.rs       |   10 +
+ crates/victory-hle/src/modules/lifecycle.rs       |   16 +-
+ crates/victory-shader/Cargo.toml                  |    2 +-
+ crates/victory-shader/build.rs                    |   50 +
+ crates/victory-shader/src/emit/container.rs       |    4 +-
+ crates/victory-shader/src/emit/host.rs            |    9 +
+ crates/victory-shader/src/emit/intersect.rs       |    8 +-
+ crates/victory-shader/src/emit/lower.rs           | 1392 +++++++++++++++------
+ crates/victory-shader/src/emit/mod.rs             |  283 ++++-
+ crates/victory-shader/src/emit/shader.rs          |   48 +-
+ crates/victory-shader/src/emit/size_tests.rs      |  665 +++++++++-
+ crates/victory-shader/src/emit/validator.rs       |   96 +-
+ crates/victory-shader/src/emit/waterfall_tests.rs |    9 +-
+ crates/victory-shader/src/lib.rs                  |   39 +
+ scripts/play-foxhound.ps1                         |   10 +-
+ 28 files changed, 3467 insertions(+), 522 deletions(-)
+
+--- BILINEN DOSYALAR ---
+scripts\play-foxhound.ps1 | 14225 byte | 11/28/2026 18:47:41
+  Ilgili ayar satirlari:
+  6: #   .\scripts\play-foxhound.ps1 -Exe ... -Dlss balanced -FrameGen
+  9: #   .\scripts\play-foxhound.ps1 -Exe ... -More @{VICTORY_AMBIENT_SPECULAR='0'}   add or override switches
+  16: # %LOCALAPPDATA%\victory\logs. Every VICTORY_... switch is described in a comment where the code reads it.
+  27: [switch]$FrameGen,
+  28: # Frames shown for each one rendered with -FrameGen: 2 to 6 (more than 2 needs an RTX 50; the layer asks the
+  30: [ValidateRange(2, 6)][int]$FrameGenX = 2,
+  32: # and changes its amount while playing. -NoFrameGenReady: only with -FrameGen, as before.
+  33: [switch]$NoFrameGenReady,
+  34: # Which frame generation: auto (DLSS Frame Generation where it runs, else AMD's FSR 3), dlss, or fsr (FSR 3
+  35: # even on an RTX 40/50; 2X only). FSR 3 needs AMD's FidelityFX DLLs (VICTORY_FIDELITYFX_DIR, else
+  36: # amd-sdk\FidelityFX\bin here, where Get-AMD-FSR.cmd puts them) and, on Series X, DLSS for the upscaling (the title's own takes Series S sizes).
+  37: [ValidateSet('auto', 'dlss', 'fsr')][string]$FgType = 'auto',
+  38: # Frames begin every 1/Fps s whatever the title asks (it asks 1/30). 1000, the default: no cap, a frame
+  40: [ValidateRange(1, 1000)][int]$Fps = 1000,
+  41: # Every shader and the loading pipelines made first (`victory preload`), then the game; the F1 menu's
+  42: # PRELOAD SHADERS starts this again with it.
+  47: # The F1 menu's "PRELOAD SHADERS" restarts this with -Preload (and VICTORY_PRELOAD=1, read here before the
+  49: $preload = $Preload -or $env:VICTORY_PRELOAD -eq '1'
+  50: # What the F1 menu saved: its own choices (VICTORY_MENU_...) stand in for this script's options, and its
+  56: if ($line -match '^\s*(VICTORY_[A-Z0-9_]+)\s*=(.*)$') { $menu[$Matches[1]] = $Matches[2].Trim() }
+  59: $fpsWanted = $Fps
+  60: if ($menu.Contains('VICTORY_MENU_CONSOLE')) { $SeriesS = $menu['VICTORY_MENU_CONSOLE'] -eq 'series-s' }
+  61: if ($menu['VICTORY_MENU_RES'] -in '1440', '1080to1440', '4k') { $Res = $menu['VICTORY_MENU_RES'] }
+  62: if ($menu['VICTORY_MENU_DLSS'] -in 'off', 'dlaa', 'quality', 'balanced', 'performance') { $Dlss = $menu['VICTORY_MENU_DLSS'] }
+  63: $timesWanted = $FrameGenX
+  64: if ($menu.Contains('VICTORY_MENU_FRAMEGEN')) {
+  66: $FrameGen = $menu['VICTORY_MENU_FRAMEGEN'] -match '^[1-6]$'
+  67: if ($menu['VICTORY_MENU_FRAMEGEN'] -match '^[2-6]$') { $timesWanted = [int]$menu['VICTORY_MENU_FRAMEGEN'] }
+  69: if ($menu['VICTORY_MENU_FG_TYPE'] -in 'auto', 'dlss', 'fsr') { $FgType = $menu['VICTORY_MENU_FG_TYPE'] }
+  70: if ($menu['VICTORY_MENU_FPS'] -match '^\d+$' -and [int]$menu['VICTORY_MENU_FPS'] -ge 1 -and [int]$menu['VICTORY_MENU_FPS'] -le 1000) { $fpsWanted = [int]$menu['VICTORY_MENU_FPS'] }
+  73: VICTORY_THIN = '1'; VICTORY_JOIN_PARTS = '8'; VICTORY_RELAY = '2'; VICTORY_RELAY_COPY = '1'; VICTORY_WIDE_BACK = '1'
+  74: VICTORY_CARD_REHASH_RUNS = '1'; VICTORY_JOIN_COPIES = '1'; VICTORY_CARD_STEPS = '2'; VICTORY_CARD_AWAKE = '1'
+  75: VICTORY_CARD_BUFFERS_MIN_KB = '64'; VICTORY_INDIRECT_WINDOW = '1'; VICTORY_INDIRECT_BATCH = '2'
+  76: VICTORY_UPLOAD_AHEAD = '1'; VICTORY_SHOW_AFTER = '1'; VICTORY_MAP_THREADS = '1'
+  77: # Shader writes into big write-combined copies stay on the card (-5 ms a frame)
+  78: VICTORY_WC_NO_BACK = '1'; VICTORY_WC_NO_BACK_MIN_KB = '1024'
+  80: VICTORY_SOFT_VIEWS = 'copies'
+  82: VICTORY_TEXTURE_POOL = '1'; VICTORY_RIPE_BLOCKS = '0'; VICTORY_TEXTURE_NO_WAIT = '1'; VICTORY_TEXTURE_CATCHUP = '0'
+  83: VICTORY_TEXTURE_STAGE_MS = '16'; VICTORY_LEVELS_ON_DEMAND = '0'
+  84: VICTORY_PRELUDE_UPLOADS = '1'; VICTORY_SHOW_NEW_LATER = '1'; VICTORY_POOL_SMALL = '0'; VICTORY_TABLED_REREAD = '1'
+  85: VICTORY_QUEUE_HOST_TEXTURES = '0'
+  87: VICTORY_HEAP_SYNC_FIRST = '1'; VICTORY_SYNC_IN_PLACE = '1'; VICTORY_SPANS_QUICK = '1'; VICTORY_SYNC_FINE = '1'
+  88: VICTORY_HEAP_SYNC_AT_SUBMIT = '1'
+  90: VICTORY_AMBIENT = '0.8'; VICTORY_AMBIENT_AIR = '1.5'; VICTORY_AMBIENT_SPECULAR = '1'
+  92: VICTORY_EARLY_DEPTH = '1'
+  94: VICTORY_LEAVE_OUT = '02384a60fda6f2d0,731a39171b568298'
+  96: VICTORY_PIPELINE_BOOK = '1'
+  99: if ($Res -eq '1440') { $settings.VICTORY_NATIVE_1440P = '1' }
+  100: elseif ($Res -eq '1080to1440') { $settings.VICTORY_RENDER_1080P = '1' }
+  103: # NVIDIA's files: where VICTORY_STREAMLINE_DIR says, else where Get-NVIDIA-DLSS.cmd puts them.
+  104: $sl = if ($env:VICTORY_STREAMLINE_DIR) { $env:VICTORY_STREAMLINE_DIR } else { Join-Path $repo 'nvidia-sdk\Streamline\bin\x64' }
+  106: $settings.VICTORY_DLSS = '1'; $settings.VICTORY_DLSS_MODE = $Dlss; $settings.VICTORY_STREAMLINE_DIR = $sl
+  107: if ($FrameGen) { $settings.VICTORY_FRAMEGEN = '1'; $settings.VICTORY_FRAMEGEN_X = [string]$timesWanted }
+  108: elseif (-not $NoFrameGenReady) { $settings.VICTORY_FRAMEGEN = '1'; $settings.VICTORY_FRAMEGEN_X = '0' }   # ready, off
+  112: if ($settings.VICTORY_FRAMEGEN -eq '1') { $settings.VICTORY_TEXTURE_ROOM_PERCENT = if ($FrameGen) { '80' } else { '86' } }
+  115: Write-Host "repository folder fetches them from NVIDIA once (about 70 MB); VICTORY_STREAMLINE_DIR names another folder."
+  118: # AMD FSR 3 frame generation: made ready as DLSS Frame Generation is (on, or ready and off for the F1 menu).
+  119: # auto: the layer uses it only where DLSS Frame Generation does not run; fsr: DLSS Frame Generation is not asked.
+  120: if ($FgType -ne 'dlss' -and ($FrameGen -or -not $NoFrameGenReady)) {
+  121: $fx = if ($env:VICTORY_FIDELITYFX_DIR) { $env:VICTORY_FIDELITYFX_DIR } else { Join-Path $repo 'amd-sdk\FidelityFX\bin' }
+  125: $settings.VICTORY_FSR_FRAMEGEN = '1'; $settings.VICTORY_FIDELITYFX_DIR = $fx
+  126: if (-not (Test-Path (Join-Path $fx 'amd_fidelityfx_framegeneration_dx12.dll'))) {
+  127: Write-Host "No AMD FSR 3 files in ${fx}: Get-AMD-FSR.cmd in the repository's folder fetches them from AMD (about"
+  128: Write-Host '30 MB, once). Needed only on cards without DLSS frame generation, or with FSR 3 chosen in F1.'
+  130: if ($FgType -eq 'fsr') { $settings.Remove('VICTORY_FRAMEGEN') }
+  131: if (-not $settings.VICTORY_FRAMEGEN_X) { $settings.VICTORY_FRAMEGEN_X = if ($FrameGen) { [string]$timesWanted } else { '0' } }
+  132: if (-not $settings.VICTORY_TEXTURE_ROOM_PERCENT) { $settings.VICTORY_TEXTURE_ROOM_PERCENT = if ($FrameGen) { '80' } else { '86' } }
+  134: if ($fpsWanted -gt 0) { $settings.VICTORY_FRAME_INTERVAL_US = [string][int][math]::Round(1000000 / $fpsWanted) }
+  136: if ($k -like 'VICTORY_MENU_*') { continue }
+  143: $settings.VICTORY_MENU_CONSOLE = $console
+  144: $settings.VICTORY_MENU_RES = $Res
+  145: $settings.VICTORY_MENU_DLSS = if ($settings.VICTORY_DLSS -eq '1') { $Dlss } else { 'off' }
+  146: $settings.VICTORY_MENU_FRAMEGEN = if ($settings.VICTORY_FRAMEGEN -eq '1' -or $settings.VICTORY_FSR_FRAMEGEN -eq '1') { [string]$settings.VICTORY_FRAMEGEN_X } else { '0' }
+  147: $settings.VICTORY_MENU_FG_TYPE = $FgType
+  148: $settings.VICTORY_MENU_FPS = [string]$fpsWanted
+  149: $settings.VICTORY_MENU_FILE = $menuFile
+  150: $settings.VICTORY_MENU_PLAY = $MyInvocation.MyCommand.Path
+  151: $settings.VICTORY_MENU_ARGS = "-Exe '$($Exe -replace "'", "''")' -Build $Build$(if ($NoFrameGenReady) { ' -NoFrameGenReady' })"
+  153: $victory = Join-Path $repo "target\$Build\victory.exe"
+  158: Push-Location $repo
+  167: $paths = 'VICTORY_CONFIG', 'VICTORY_GAME_DIR', 'VICTORY_CACHE_DIR', 'VICTORY_DATA_DIR', 'VICTORY_STREAMLINE_DIR', 'VICTORY_FIDELITYFX_DIR'
+  168: Get-ChildItem Env:VICTORY_* -ErrorAction SilentlyContinue | Where-Object { $_.Name -notin $paths } | ForEach-Object { Remove-Item "Env:$($_.Name)" }
+  176: Push-Location $repo   # victory.toml is read from here
+  180: Write-Host 'Preloading shaders before the game starts. This takes a while (see the lines below).'
+  190: Push-Location $repo
+  196: Write-Host "victory.exe exit code: $runExitCode"
+victory-settings.txt | 427 byte | 11/29/2026 09:36:22
+  Ilgili ayar satirlari:
+  2: VICTORY_MENU_CONSOLE=series-x
+  3: VICTORY_MENU_RES=1440
+  4: VICTORY_MENU_FPS=120
+  5: VICTORY_FPS_LINE=1
+  6: VICTORY_PANEL=0
+  7: VICTORY_FULLSCREEN=1
+  8: VICTORY_MOUSE_CAPTURE=
+  9: VICTORY_AMBIENT=1
+  10: VICTORY_AMBIENT_SPECULAR=
+  11: VICTORY_WATER_LIGHT=0
+  12: VICTORY_EARLY_DEPTH=1
+  13: VICTORY_MENU_FG_TYPE=auto
+  14: VICTORY_MENU_DLSS=balanced
+  15: VICTORY_MENU_FRAMEGEN=4
+victory.toml | 811 byte | 11/28/2026 02:33:19
+  Ilgili ayar satirlari:
+  4: # VICTORY_CONFIG selects a different config file.
+  7: # Your own dump of the title.     env: VICTORY_GAME_DIR
+  10: # Derived data. Default: %LOCALAPPDATA%\victory\cache.   env: VICTORY_CACHE_DIR
+  11: # cache_dir = 'C:\victory-data\cache'
+  13: # What titles save (persistent local storage), kept apart from the cache.
+  14: # Default: %LOCALAPPDATA%\victory\data.   env: VICTORY_DATA_DIR
+  18: # env: VICTORY_TEST_TITLES (separated by ';')
+crates\victory-gpu\src\streamline.rs | 106282 byte | 11/29/2026 23:45:48
+crates\victory-gpu\src\streamline\fsr.rs | 38357 byte | 11/29/2026 23:45:48
+crates\victory-gpu\src\streamline\fsr4.rs | 19605 byte | 11/30/2026 00:27:22
+crates\victory-hle\src\modules\fidelityfx.rs | 25663 byte | 11/30/2026 00:27:22
+apps\victory\src\run.rs | 33037 byte | 11/29/2026 23:45:48
+target\release\victory.exe | 11554304 byte | 12/01/2026 01:47:30
+SHA256: 3F644D85E4C97A70286CE03499BD31A745429FF939655264BA826AFFEE73F6CC
+
+--- STREAMLINE KLASORUNDEKI DOSYALAR ---
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\nvidia\crates\victory-gpu\src\streamline\abi.rs
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\nvidia\crates\victory-gpu\src\streamline\fsr.rs
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\nvidia\crates\victory-gpu\src\streamline\fsr4.rs
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\nvidia\crates\victory-gpu\src\streamline\plan.rs
+
+--- FSR / FRAMEGEN / SWAPCHAIN KOD ESLESMELERI ---
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\nvidia\crates\victory-gpu\src\streamline\fsr.rs:5: //! - `VICTORY_FSR_FRAMEGEN=1`: our swap chain is FidelityFX's frame
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\nvidia\crates\victory-gpu\src\streamline\fsr.rs:12: //!   and `amd_fidelityfx_framegeneration_dx12.dll` (AMD's signed DLLs of the
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\nvidia\crates\victory-gpu\src\streamline\fsr.rs:35: const FRAMEGEN: &str = "amd_fidelityfx_framegeneration_dx12.dll";
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\nvidia\crates\victory-gpu\src\streamline\fsr.rs:37: // Structure types (ffx_api.h, ffx_framegeneration.h, ffx_api_dx12.h,
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\nvidia\crates\victory-gpu\src\streamline\fsr.rs:38: // ffx_api_framegeneration_dx12.h of FidelityFX SDK 2.x).
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\nvidia\crates\victory-gpu\src\streamline\fsr.rs:44: /// `ffxCreateContextDescFrameGenerationHudless` (a header and one format, laid
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\nvidia\crates\victory-gpu\src\streamline\fsr.rs:60: /// Dispatch flag: draws the tear and pacing lines (`VICTORY_FSR_FRAMEGEN_DEBUG=1`).
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\nvidia\crates\victory-gpu\src\streamline\fsr.rs:190: struct CreateFrameGeneration {
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\nvidia\crates\victory-gpu\src\streamline\fsr.rs:204: type FrameGenerationCallback = unsafe extern "C" fn(params: *mut Header, user: *mut c_void) -> u32;
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\nvidia\crates\victory-gpu\src\streamline\fsr.rs:207: struct ConfigureFrameGeneration {
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\nvidia\crates\victory-gpu\src\streamline\fsr.rs:212: frame_generation_callback: Option<FrameGenerationCallback>,
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\nvidia\crates\victory-gpu\src\streamline\fsr.rs:301: /// `VICTORY_FSR_FRAMEGEN=1`.
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\nvidia\crates\victory-gpu\src\streamline\fsr.rs:303: std::env::var("VICTORY_FSR_FRAMEGEN").is_ok_and(|v| v.trim() == "1")
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\nvidia\crates\victory-gpu\src\streamline\fsr.rs:431: let swap_chain = unsafe { IDXGISwapChain4::from_raw(made) };
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\nvidia\crates\victory-gpu\src\streamline\fsr.rs:472: let mut off = ConfigureFrameGeneration {
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\nvidia\crates\victory-gpu\src\streamline\fsr.rs:658: let mut configure = ConfigureFrameGeneration {
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\nvidia\crates\victory-gpu\src\streamline\fsr.rs:714: let mut create = CreateFrameGeneration {
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\nvidia\crates\victory-gpu\src\streamline\fsr.rs:757: /// `VICTORY_FSR_FRAMEGEN_DEBUG=1`: tear and pacing lines drawn.
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\nvidia\crates\victory-gpu\src\streamline\fsr.rs:761: if std::env::var("VICTORY_FSR_FRAMEGEN_DEBUG").is_ok_and(|v| v.trim() == "1") {
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\nvidia\crates\victory-gpu\src\streamline\fsr.rs:865: assert_eq!(size_of::<CreateFrameGeneration>(), 40);
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\nvidia\crates\victory-gpu\src\streamline\fsr.rs:867: assert_eq!(std::mem::offset_of!(ConfigureFrameGeneration, hudless_color), 64);
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\nvidia\crates\victory-gpu\src\streamline\fsr.rs:868: assert_eq!(std::mem::offset_of!(ConfigureFrameGeneration, generation_rect), 120);
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\nvidia\crates\victory-gpu\src\streamline\fsr.rs:869: assert_eq!(std::mem::offset_of!(ConfigureFrameGeneration, frame_id), 136);
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\nvidia\crates\victory-gpu\src\streamline\fsr.rs:870: assert_eq!(size_of::<ConfigureFrameGeneration>(), 144);
+
+######## nvidia-28.03-backup-20261130 ########
+Yol: C:\Users\yigit\AppData\Local\AmericasLauncher\sources\nvidia-28.03-backup-20261130
+--- GIT BRANCH / HEAD ---
+mnk-hud-reminder-20261128
+a4d05e7
+--- GIT STATUS ---
+## mnk-hud-reminder-20261128
+ M apps/victory/src/run.rs
+ M crates/victory-gpu/build.rs
+ M crates/victory-gpu/src/host/menu.rs
+ M crates/victory-gpu/src/lib.rs
+ M crates/victory-gpu/src/pipeline.rs
+ M crates/victory-gpu/src/pipeline/host.rs
+ M crates/victory-gpu/src/shader_cache.rs
+ M crates/victory-gpu/src/streamline.rs
+ M crates/victory-gpu/src/streamline/fsr.rs
+ M crates/victory-hle/src/modules/fidelityfx.rs
+ M crates/victory-hle/src/modules/gameinput.rs
+ M crates/victory-hle/src/modules/lifecycle.rs
+ M crates/victory-shader/Cargo.toml
+ M crates/victory-shader/build.rs
+ M crates/victory-shader/src/emit/container.rs
+ M crates/victory-shader/src/emit/host.rs
+ M crates/victory-shader/src/emit/intersect.rs
+ M crates/victory-shader/src/emit/lower.rs
+ M crates/victory-shader/src/emit/mod.rs
+ M crates/victory-shader/src/emit/shader.rs
+ M crates/victory-shader/src/emit/size_tests.rs
+ M crates/victory-shader/src/emit/validator.rs
+ M crates/victory-shader/src/emit/waterfall_tests.rs
+ M crates/victory-shader/src/lib.rs
+ M scripts/play-foxhound.ps1
+?? README.txt
+?? backup-fsr4-before-20261129-221856/
+?? backup-fsr4-stage2a/
+?? backup-fsr4-stage2b-before-20261129-232326/
+?? backup-validator-gate-20261128-052143/
+?? bindings.ini
+?? crates/victory-gpu/src/pipeline.rs.before-linked-pipeline-20261129-154850.bak
+?? crates/victory-gpu/src/pipeline/host.rs.bak-20261129-164009
+?? crates/victory-gpu/src/pipeline/host.rs.before-compute-pso-log-20261129-163237.bak
+?? crates/victory-gpu/src/pipeline/host.rs.before-linked-pipeline-20261129-154850.bak
+?? crates/victory-gpu/src/shader_cache.rs.before-linked-validator-20261129-151800.bak
+?? crates/victory-gpu/src/streamline/fsr4.rs
+?? crates/victory-gpu/src/streamline/fsr4.rs.fsr4diag-20261130-002722.bak
+?? crates/victory-hle/src/modules/fidelityfx.rs.fsr4diag-20261130-002722.bak
+?? crates/victory-hle/src/modules/mnk.rs
+?? crates/victory-shader/src/emit/bitcode/opt.rs.backup-distinct-handles-20261130-020635
+?? crates/victory-shader/src/emit/container.rs.before-pr2398-linked-20261129-153844.bak
+?? crates/victory-shader/src/emit/host.rs.backup-pso-trace-20261130-012003
+?? crates/victory-shader/src/emit/lower.rs.backup-entry-cache-20261130-010659
+?? crates/victory-shader/src/emit/lower.rs.backup-size-diagnostics-20261130-024138
+?? crates/victory-shader/src/emit/lower.rs.backup-wave-size-handle-20261130-022346
+?? crates/victory-shader/src/emit/lower.rs.backup-wave-size-idxen-20261130-024917
+?? crates/victory-shader/src/emit/lower.rs.backup-wave-size-raw-srv-20261130-023150
+?? crates/victory-shader/src/emit/lower.rs.backup-wave-size-stride-20261130-023821
+?? crates/victory-shader/src/emit/lower.rs.before-amd-handle-fix-20261128-033734.bak
+?? crates/victory-shader/src/emit/lower.rs.before-amd-size-handle-20261130-164002.bak
+?? crates/victory-shader/src/emit/lower.rs.before-lower-route-fix-20261129-153048.bak
+?? crates/victory-shader/src/emit/lower.rs.before-pr1213-20261130-172350.bak
+?? crates/victory-shader/src/emit/lower.rs.before-pr2398-prune-api-20261129-152854.bak
+?? crates/victory-shader/src/emit/lower.rs.before-size-handles-20261129-101154.bak
+?? crates/victory-shader/src/emit/mod.rs.before-linked-thread-retry-20261129-154043.bak
+?? crates/victory-shader/src/emit/mod.rs.before-pr2398-linked-20261129-153844.bak
+?? crates/victory-shader/src/emit/mod.rs.before-track-arg-fix-20261129-153927.bak
+?? crates/victory-shader/src/emit/shader.rs.before-pr1213-20261130-172350.bak
+?? crates/victory-shader/src/emit/shader.rs.before-uniform-size-handle-20261130.bak
+?? crates/victory-shader/src/emit/size_tests.rs.20261129-113146.bak
+?? crates/victory-shader/src/emit/size_tests.rs.backup-both-constant-offsets-20261130-015435
+?? crates/victory-shader/src/emit/size_tests.rs.backup-both-live-one-store-20261130-020126
+?? crates/victory-shader/src/emit/size_tests.rs.backup-constant-srv-offset-20261130-015203
+?? crates/victory-shader/src/emit/size_tests.rs.backup-dimensions-context-20261130-015910
+?? crates/victory-shader/src/emit/size_tests.rs.backup-distinct-handles-20261130-020635
+?? crates/victory-shader/src/emit/size_tests.rs.backup-dxc-dynamic-20261130-021130
+?? crates/victory-shader/src/emit/size_tests.rs.backup-dxc-reference-20261130-021020
+?? crates/victory-shader/src/emit/size_tests.rs.backup-dxil-dump-20261130-012300
+?? crates/victory-shader/src/emit/size_tests.rs.backup-fixed-dims-dynamic-load-20261130-021654
+?? crates/victory-shader/src/emit/size_tests.rs.backup-getdimensions-only-20261130-015742
+?? crates/victory-shader/src/emit/size_tests.rs.backup-inplace-validator-20261130-015009
+?? crates/victory-shader/src/emit/size_tests.rs.backup-no-getdimensions-20261130-015531
+?? crates/victory-shader/src/emit/size_tests.rs.backup-no-getdimensions-20261130-015646
+?? crates/victory-shader/src/emit/size_tests.rs.backup-same-index-ssa-20261130-022014
+?? crates/victory-shader/src/emit/size_tests.rs.backup-signed-dxil-test-20261130-014203
+?? crates/victory-shader/src/emit/size_tests.rs.backup-split-handle-pso-20261130-021545
+?? crates/victory-shader/src/emit/size_tests.rs.backup-srv-dynamic-pso-20261130-021336
+?? crates/victory-shader/src/emit/size_tests.rs.backup-structured-dump-20261130-014518
+?? crates/victory-shader/src/emit/size_tests.rs.backup-two-dynamic-srv-20261130-021850
+?? crates/victory-shader/src/emit/size_tests.rs.backup-uav-dynamic-pso-20261130-021409
+?? crates/victory-shader/src/emit/size_tests.rs.backup-uav-offset-pso-20261130-015307
+?? crates/victory-shader/src/emit/size_tests.rs.backup-uav-offset-pso-corrected-20261130-015339
+?? crates/victory-shader/src/emit/size_tests.rs.before-distinct-values-test-20261130-182755.bak
+?? crates/victory-shader/src/emit/size_tests.rs.before-dxil-dump-20261130-180133.bak
+?? crates/victory-shader/src/emit/size_tests.rs.before-loaded-offset-test-20261130-184432.bak
+?? crates/victory-shader/src/emit/size_tests.rs.before-no-size-test-20261130-181432.bak
+?? crates/victory-shader/src/emit/size_tests.rs.before-offset-size-test-20261130-183106.bak
+?? crates/victory-shader/src/emit/size_tests.rs.before-reversed-store-test-20261130-182424.bak
+?? crates/victory-shader/src/emit/size_tests.rs.before-same-size-value-20261130-182920.bak
+?? crates/victory-shader/src/emit/size_tests.rs.before-single-live-store-20261130-184114.bak
+?? crates/victory-shader/src/emit/size_tests.rs.before-size-index-fix-20261130-181922.bak
+?? crates/victory-shader/src/emit/size_tests.rs.before-size-only-test-20261130-181809.bak
+?? crates/victory-shader/src/emit/size_tests.rs.before-swapped-values-20261130-182622.bak
+?? crates/victory-shader/src/emit/size_tests.rs.before-two-loaded-values-20261130-183210.bak
+?? crates/victory-shader/src/emit/size_tests.rs.before-two-store-test-20261130-182110.bak
+?? crates/victory-shader/src/emit/waterfall_tests.rs.20261129-113146.bak
+?? crates/victory-shader/src/emit/waterfall_tests.rs.backup-warp-only-20261130-012134
+?? game_dir.txt
+?? install-validator-ffi-fix.ps1
+?? return
+?? scripts/play-foxhound.ps1.before-exitcode-20261128-184741
+--- SON 10 COMMIT ---
+a4d05e7 2026-11-27 Credits: mikan123pro tested save sharing with their save (discussion #520)
+9a7cd87 2026-11-27 Credits: DueTonight tested save sharing with their save (discussion #520)
+c1cbdc9 2026-11-27 Save sharing in the F1 menu, restarts keep their options, DLSS fixes, monitor's card
+64d4931 2026-11-27 Water light on, PS4 pads, F1 menu saves at once, long-session memory, memory switches
+
+--- COMMIT EDILMEMIS DEGISIKLIK OZETI ---
+ apps/victory/src/run.rs                           |   12 +-
+ crates/victory-gpu/build.rs                       |   50 +
+ crates/victory-gpu/src/host/menu.rs               |  556 ++++++--
+ crates/victory-gpu/src/lib.rs                     |   39 +
+ crates/victory-gpu/src/pipeline.rs                |  196 +++
+ crates/victory-gpu/src/pipeline/host.rs           |   69 +-
+ crates/victory-gpu/src/shader_cache.rs            |   94 ++
+ crates/victory-gpu/src/streamline.rs              |   25 +-
+ crates/victory-gpu/src/streamline/fsr.rs          |    6 +-
+ crates/victory-hle/src/modules/fidelityfx.rs      |  110 ++
+ crates/victory-hle/src/modules/gameinput.rs       |   10 +
+ crates/victory-hle/src/modules/lifecycle.rs       |   16 +-
+ crates/victory-shader/Cargo.toml                  |    2 +-
+ crates/victory-shader/build.rs                    |   50 +
+ crates/victory-shader/src/emit/container.rs       |    4 +-
+ crates/victory-shader/src/emit/host.rs            |    9 +
+ crates/victory-shader/src/emit/intersect.rs       |    8 +-
+ crates/victory-shader/src/emit/lower.rs           | 1392 +++++++++++++++------
+ crates/victory-shader/src/emit/mod.rs             |  283 ++++-
+ crates/victory-shader/src/emit/shader.rs          |   48 +-
+ crates/victory-shader/src/emit/size_tests.rs      |  665 +++++++++-
+ crates/victory-shader/src/emit/validator.rs       |   96 +-
+ crates/victory-shader/src/emit/waterfall_tests.rs |    9 +-
+ crates/victory-shader/src/lib.rs                  |   39 +
+ scripts/play-foxhound.ps1                         |   10 +-
+ 25 files changed, 3280 insertions(+), 518 deletions(-)
+
+--- BILINEN DOSYALAR ---
+scripts\play-foxhound.ps1 | 14225 byte | 11/28/2026 18:47:41
+  Ilgili ayar satirlari:
+  6: #   .\scripts\play-foxhound.ps1 -Exe ... -Dlss balanced -FrameGen
+  9: #   .\scripts\play-foxhound.ps1 -Exe ... -More @{VICTORY_AMBIENT_SPECULAR='0'}   add or override switches
+  16: # %LOCALAPPDATA%\victory\logs. Every VICTORY_... switch is described in a comment where the code reads it.
+  27: [switch]$FrameGen,
+  28: # Frames shown for each one rendered with -FrameGen: 2 to 6 (more than 2 needs an RTX 50; the layer asks the
+  30: [ValidateRange(2, 6)][int]$FrameGenX = 2,
+  32: # and changes its amount while playing. -NoFrameGenReady: only with -FrameGen, as before.
+  33: [switch]$NoFrameGenReady,
+  34: # Which frame generation: auto (DLSS Frame Generation where it runs, else AMD's FSR 3), dlss, or fsr (FSR 3
+  35: # even on an RTX 40/50; 2X only). FSR 3 needs AMD's FidelityFX DLLs (VICTORY_FIDELITYFX_DIR, else
+  36: # amd-sdk\FidelityFX\bin here, where Get-AMD-FSR.cmd puts them) and, on Series X, DLSS for the upscaling (the title's own takes Series S sizes).
+  37: [ValidateSet('auto', 'dlss', 'fsr')][string]$FgType = 'auto',
+  38: # Frames begin every 1/Fps s whatever the title asks (it asks 1/30). 1000, the default: no cap, a frame
+  40: [ValidateRange(1, 1000)][int]$Fps = 1000,
+  41: # Every shader and the loading pipelines made first (`victory preload`), then the game; the F1 menu's
+  42: # PRELOAD SHADERS starts this again with it.
+  47: # The F1 menu's "PRELOAD SHADERS" restarts this with -Preload (and VICTORY_PRELOAD=1, read here before the
+  49: $preload = $Preload -or $env:VICTORY_PRELOAD -eq '1'
+  50: # What the F1 menu saved: its own choices (VICTORY_MENU_...) stand in for this script's options, and its
+  56: if ($line -match '^\s*(VICTORY_[A-Z0-9_]+)\s*=(.*)$') { $menu[$Matches[1]] = $Matches[2].Trim() }
+  59: $fpsWanted = $Fps
+  60: if ($menu.Contains('VICTORY_MENU_CONSOLE')) { $SeriesS = $menu['VICTORY_MENU_CONSOLE'] -eq 'series-s' }
+  61: if ($menu['VICTORY_MENU_RES'] -in '1440', '1080to1440', '4k') { $Res = $menu['VICTORY_MENU_RES'] }
+  62: if ($menu['VICTORY_MENU_DLSS'] -in 'off', 'dlaa', 'quality', 'balanced', 'performance') { $Dlss = $menu['VICTORY_MENU_DLSS'] }
+  63: $timesWanted = $FrameGenX
+  64: if ($menu.Contains('VICTORY_MENU_FRAMEGEN')) {
+  66: $FrameGen = $menu['VICTORY_MENU_FRAMEGEN'] -match '^[1-6]$'
+  67: if ($menu['VICTORY_MENU_FRAMEGEN'] -match '^[2-6]$') { $timesWanted = [int]$menu['VICTORY_MENU_FRAMEGEN'] }
+  69: if ($menu['VICTORY_MENU_FG_TYPE'] -in 'auto', 'dlss', 'fsr') { $FgType = $menu['VICTORY_MENU_FG_TYPE'] }
+  70: if ($menu['VICTORY_MENU_FPS'] -match '^\d+$' -and [int]$menu['VICTORY_MENU_FPS'] -ge 1 -and [int]$menu['VICTORY_MENU_FPS'] -le 1000) { $fpsWanted = [int]$menu['VICTORY_MENU_FPS'] }
+  73: VICTORY_THIN = '1'; VICTORY_JOIN_PARTS = '8'; VICTORY_RELAY = '2'; VICTORY_RELAY_COPY = '1'; VICTORY_WIDE_BACK = '1'
+  74: VICTORY_CARD_REHASH_RUNS = '1'; VICTORY_JOIN_COPIES = '1'; VICTORY_CARD_STEPS = '2'; VICTORY_CARD_AWAKE = '1'
+  75: VICTORY_CARD_BUFFERS_MIN_KB = '64'; VICTORY_INDIRECT_WINDOW = '1'; VICTORY_INDIRECT_BATCH = '2'
+  76: VICTORY_UPLOAD_AHEAD = '1'; VICTORY_SHOW_AFTER = '1'; VICTORY_MAP_THREADS = '1'
+  77: # Shader writes into big write-combined copies stay on the card (-5 ms a frame)
+  78: VICTORY_WC_NO_BACK = '1'; VICTORY_WC_NO_BACK_MIN_KB = '1024'
+  80: VICTORY_SOFT_VIEWS = 'copies'
+  82: VICTORY_TEXTURE_POOL = '1'; VICTORY_RIPE_BLOCKS = '0'; VICTORY_TEXTURE_NO_WAIT = '1'; VICTORY_TEXTURE_CATCHUP = '0'
+  83: VICTORY_TEXTURE_STAGE_MS = '16'; VICTORY_LEVELS_ON_DEMAND = '0'
+  84: VICTORY_PRELUDE_UPLOADS = '1'; VICTORY_SHOW_NEW_LATER = '1'; VICTORY_POOL_SMALL = '0'; VICTORY_TABLED_REREAD = '1'
+  85: VICTORY_QUEUE_HOST_TEXTURES = '0'
+  87: VICTORY_HEAP_SYNC_FIRST = '1'; VICTORY_SYNC_IN_PLACE = '1'; VICTORY_SPANS_QUICK = '1'; VICTORY_SYNC_FINE = '1'
+  88: VICTORY_HEAP_SYNC_AT_SUBMIT = '1'
+  90: VICTORY_AMBIENT = '0.8'; VICTORY_AMBIENT_AIR = '1.5'; VICTORY_AMBIENT_SPECULAR = '1'
+  92: VICTORY_EARLY_DEPTH = '1'
+  94: VICTORY_LEAVE_OUT = '02384a60fda6f2d0,731a39171b568298'
+  96: VICTORY_PIPELINE_BOOK = '1'
+  99: if ($Res -eq '1440') { $settings.VICTORY_NATIVE_1440P = '1' }
+  100: elseif ($Res -eq '1080to1440') { $settings.VICTORY_RENDER_1080P = '1' }
+  103: # NVIDIA's files: where VICTORY_STREAMLINE_DIR says, else where Get-NVIDIA-DLSS.cmd puts them.
+  104: $sl = if ($env:VICTORY_STREAMLINE_DIR) { $env:VICTORY_STREAMLINE_DIR } else { Join-Path $repo 'nvidia-sdk\Streamline\bin\x64' }
+  106: $settings.VICTORY_DLSS = '1'; $settings.VICTORY_DLSS_MODE = $Dlss; $settings.VICTORY_STREAMLINE_DIR = $sl
+  107: if ($FrameGen) { $settings.VICTORY_FRAMEGEN = '1'; $settings.VICTORY_FRAMEGEN_X = [string]$timesWanted }
+  108: elseif (-not $NoFrameGenReady) { $settings.VICTORY_FRAMEGEN = '1'; $settings.VICTORY_FRAMEGEN_X = '0' }   # ready, off
+  112: if ($settings.VICTORY_FRAMEGEN -eq '1') { $settings.VICTORY_TEXTURE_ROOM_PERCENT = if ($FrameGen) { '80' } else { '86' } }
+  115: Write-Host "repository folder fetches them from NVIDIA once (about 70 MB); VICTORY_STREAMLINE_DIR names another folder."
+  118: # AMD FSR 3 frame generation: made ready as DLSS Frame Generation is (on, or ready and off for the F1 menu).
+  119: # auto: the layer uses it only where DLSS Frame Generation does not run; fsr: DLSS Frame Generation is not asked.
+  120: if ($FgType -ne 'dlss' -and ($FrameGen -or -not $NoFrameGenReady)) {
+  121: $fx = if ($env:VICTORY_FIDELITYFX_DIR) { $env:VICTORY_FIDELITYFX_DIR } else { Join-Path $repo 'amd-sdk\FidelityFX\bin' }
+  125: $settings.VICTORY_FSR_FRAMEGEN = '1'; $settings.VICTORY_FIDELITYFX_DIR = $fx
+  126: if (-not (Test-Path (Join-Path $fx 'amd_fidelityfx_framegeneration_dx12.dll'))) {
+  127: Write-Host "No AMD FSR 3 files in ${fx}: Get-AMD-FSR.cmd in the repository's folder fetches them from AMD (about"
+  128: Write-Host '30 MB, once). Needed only on cards without DLSS frame generation, or with FSR 3 chosen in F1.'
+  130: if ($FgType -eq 'fsr') { $settings.Remove('VICTORY_FRAMEGEN') }
+  131: if (-not $settings.VICTORY_FRAMEGEN_X) { $settings.VICTORY_FRAMEGEN_X = if ($FrameGen) { [string]$timesWanted } else { '0' } }
+  132: if (-not $settings.VICTORY_TEXTURE_ROOM_PERCENT) { $settings.VICTORY_TEXTURE_ROOM_PERCENT = if ($FrameGen) { '80' } else { '86' } }
+  134: if ($fpsWanted -gt 0) { $settings.VICTORY_FRAME_INTERVAL_US = [string][int][math]::Round(1000000 / $fpsWanted) }
+  136: if ($k -like 'VICTORY_MENU_*') { continue }
+  143: $settings.VICTORY_MENU_CONSOLE = $console
+  144: $settings.VICTORY_MENU_RES = $Res
+  145: $settings.VICTORY_MENU_DLSS = if ($settings.VICTORY_DLSS -eq '1') { $Dlss } else { 'off' }
+  146: $settings.VICTORY_MENU_FRAMEGEN = if ($settings.VICTORY_FRAMEGEN -eq '1' -or $settings.VICTORY_FSR_FRAMEGEN -eq '1') { [string]$settings.VICTORY_FRAMEGEN_X } else { '0' }
+  147: $settings.VICTORY_MENU_FG_TYPE = $FgType
+  148: $settings.VICTORY_MENU_FPS = [string]$fpsWanted
+  149: $settings.VICTORY_MENU_FILE = $menuFile
+  150: $settings.VICTORY_MENU_PLAY = $MyInvocation.MyCommand.Path
+  151: $settings.VICTORY_MENU_ARGS = "-Exe '$($Exe -replace "'", "''")' -Build $Build$(if ($NoFrameGenReady) { ' -NoFrameGenReady' })"
+  153: $victory = Join-Path $repo "target\$Build\victory.exe"
+  158: Push-Location $repo
+  167: $paths = 'VICTORY_CONFIG', 'VICTORY_GAME_DIR', 'VICTORY_CACHE_DIR', 'VICTORY_DATA_DIR', 'VICTORY_STREAMLINE_DIR', 'VICTORY_FIDELITYFX_DIR'
+  168: Get-ChildItem Env:VICTORY_* -ErrorAction SilentlyContinue | Where-Object { $_.Name -notin $paths } | ForEach-Object { Remove-Item "Env:$($_.Name)" }
+  176: Push-Location $repo   # victory.toml is read from here
+  180: Write-Host 'Preloading shaders before the game starts. This takes a while (see the lines below).'
+  190: Push-Location $repo
+  196: Write-Host "victory.exe exit code: $runExitCode"
+victory-settings.txt | 427 byte | 11/29/2026 09:36:22
+  Ilgili ayar satirlari:
+  2: VICTORY_MENU_CONSOLE=series-x
+  3: VICTORY_MENU_RES=1440
+  4: VICTORY_MENU_FPS=120
+  5: VICTORY_FPS_LINE=1
+  6: VICTORY_PANEL=0
+  7: VICTORY_FULLSCREEN=1
+  8: VICTORY_MOUSE_CAPTURE=
+  9: VICTORY_AMBIENT=1
+  10: VICTORY_AMBIENT_SPECULAR=
+  11: VICTORY_WATER_LIGHT=0
+  12: VICTORY_EARLY_DEPTH=1
+  13: VICTORY_MENU_FG_TYPE=auto
+  14: VICTORY_MENU_DLSS=balanced
+  15: VICTORY_MENU_FRAMEGEN=4
+victory.toml | 811 byte | 11/28/2026 02:33:19
+  Ilgili ayar satirlari:
+  4: # VICTORY_CONFIG selects a different config file.
+  7: # Your own dump of the title.     env: VICTORY_GAME_DIR
+  10: # Derived data. Default: %LOCALAPPDATA%\victory\cache.   env: VICTORY_CACHE_DIR
+  11: # cache_dir = 'C:\victory-data\cache'
+  13: # What titles save (persistent local storage), kept apart from the cache.
+  14: # Default: %LOCALAPPDATA%\victory\data.   env: VICTORY_DATA_DIR
+  18: # env: VICTORY_TEST_TITLES (separated by ';')
+crates\victory-gpu\src\streamline.rs | 106282 byte | 11/29/2026 23:45:48
+crates\victory-gpu\src\streamline\fsr.rs | 38357 byte | 11/29/2026 23:45:48
+crates\victory-gpu\src\streamline\fsr4.rs | 19605 byte | 11/30/2026 00:27:22
+crates\victory-hle\src\modules\fidelityfx.rs | 25663 byte | 11/30/2026 00:27:22
+apps\victory\src\run.rs | 33037 byte | 11/29/2026 23:45:48
+target\release\victory.exe | YOK
+
+--- STREAMLINE KLASORUNDEKI DOSYALAR ---
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\nvidia-28.03-backup-20261130\crates\victory-gpu\src\streamline\abi.rs
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\nvidia-28.03-backup-20261130\crates\victory-gpu\src\streamline\fsr.rs
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\nvidia-28.03-backup-20261130\crates\victory-gpu\src\streamline\fsr4.rs
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\nvidia-28.03-backup-20261130\crates\victory-gpu\src\streamline\plan.rs
+
+--- FSR / FRAMEGEN / SWAPCHAIN KOD ESLESMELERI ---
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\nvidia-28.03-backup-20261130\crates\victory-gpu\src\streamline\fsr.rs:5: //! - `VICTORY_FSR_FRAMEGEN=1`: our swap chain is FidelityFX's frame
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\nvidia-28.03-backup-20261130\crates\victory-gpu\src\streamline\fsr.rs:12: //!   and `amd_fidelityfx_framegeneration_dx12.dll` (AMD's signed DLLs of the
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\nvidia-28.03-backup-20261130\crates\victory-gpu\src\streamline\fsr.rs:35: const FRAMEGEN: &str = "amd_fidelityfx_framegeneration_dx12.dll";
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\nvidia-28.03-backup-20261130\crates\victory-gpu\src\streamline\fsr.rs:37: // Structure types (ffx_api.h, ffx_framegeneration.h, ffx_api_dx12.h,
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\nvidia-28.03-backup-20261130\crates\victory-gpu\src\streamline\fsr.rs:38: // ffx_api_framegeneration_dx12.h of FidelityFX SDK 2.x).
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\nvidia-28.03-backup-20261130\crates\victory-gpu\src\streamline\fsr.rs:44: /// `ffxCreateContextDescFrameGenerationHudless` (a header and one format, laid
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\nvidia-28.03-backup-20261130\crates\victory-gpu\src\streamline\fsr.rs:60: /// Dispatch flag: draws the tear and pacing lines (`VICTORY_FSR_FRAMEGEN_DEBUG=1`).
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\nvidia-28.03-backup-20261130\crates\victory-gpu\src\streamline\fsr.rs:190: struct CreateFrameGeneration {
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\nvidia-28.03-backup-20261130\crates\victory-gpu\src\streamline\fsr.rs:204: type FrameGenerationCallback = unsafe extern "C" fn(params: *mut Header, user: *mut c_void) -> u32;
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\nvidia-28.03-backup-20261130\crates\victory-gpu\src\streamline\fsr.rs:207: struct ConfigureFrameGeneration {
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\nvidia-28.03-backup-20261130\crates\victory-gpu\src\streamline\fsr.rs:212: frame_generation_callback: Option<FrameGenerationCallback>,
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\nvidia-28.03-backup-20261130\crates\victory-gpu\src\streamline\fsr.rs:301: /// `VICTORY_FSR_FRAMEGEN=1`.
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\nvidia-28.03-backup-20261130\crates\victory-gpu\src\streamline\fsr.rs:303: std::env::var("VICTORY_FSR_FRAMEGEN").is_ok_and(|v| v.trim() == "1")
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\nvidia-28.03-backup-20261130\crates\victory-gpu\src\streamline\fsr.rs:431: let swap_chain = unsafe { IDXGISwapChain4::from_raw(made) };
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\nvidia-28.03-backup-20261130\crates\victory-gpu\src\streamline\fsr.rs:472: let mut off = ConfigureFrameGeneration {
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\nvidia-28.03-backup-20261130\crates\victory-gpu\src\streamline\fsr.rs:658: let mut configure = ConfigureFrameGeneration {
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\nvidia-28.03-backup-20261130\crates\victory-gpu\src\streamline\fsr.rs:714: let mut create = CreateFrameGeneration {
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\nvidia-28.03-backup-20261130\crates\victory-gpu\src\streamline\fsr.rs:757: /// `VICTORY_FSR_FRAMEGEN_DEBUG=1`: tear and pacing lines drawn.
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\nvidia-28.03-backup-20261130\crates\victory-gpu\src\streamline\fsr.rs:761: if std::env::var("VICTORY_FSR_FRAMEGEN_DEBUG").is_ok_and(|v| v.trim() == "1") {
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\nvidia-28.03-backup-20261130\crates\victory-gpu\src\streamline\fsr.rs:865: assert_eq!(size_of::<CreateFrameGeneration>(), 40);
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\nvidia-28.03-backup-20261130\crates\victory-gpu\src\streamline\fsr.rs:867: assert_eq!(std::mem::offset_of!(ConfigureFrameGeneration, hudless_color), 64);
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\nvidia-28.03-backup-20261130\crates\victory-gpu\src\streamline\fsr.rs:868: assert_eq!(std::mem::offset_of!(ConfigureFrameGeneration, generation_rect), 120);
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\nvidia-28.03-backup-20261130\crates\victory-gpu\src\streamline\fsr.rs:869: assert_eq!(std::mem::offset_of!(ConfigureFrameGeneration, frame_id), 136);
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\nvidia-28.03-backup-20261130\crates\victory-gpu\src\streamline\fsr.rs:870: assert_eq!(size_of::<ConfigureFrameGeneration>(), 144);
+
+######## nvidia-30.01 ########
+Yol: C:\Users\yigit\AppData\Local\AmericasLauncher\sources\nvidia-30.01
+--- GIT BRANCH / HEAD ---
+c71899d9
+--- GIT STATUS ---
+## HEAD (no branch)
+--- SON 10 COMMIT ---
+c71899d9 2026-11-30 play: the 2026-11-30 bench set on by default (CARD_ALL, UAV_FOLD, waits, lazy compare, #3838 copy-back classes)
+1a4c66ca 2026-11-30 VICTORY_SEND_BAR off unless set (auto-on cost 7-8% on 16 GB PCs, issue 3965)
+9a427c14 2026-11-30 No UNIFIED copy-back under HW RT (DXR flicker), panel RT label, port arrange log lines
+09b7e913 2026-11-30 Ray_queries field in stack9 test initializers (#3706 merge)
+ffdc55fa 2026-11-30 Merge PR #3706 (dyshay): [GPU][HLE] Hardware ray tracing: DXR 1.1 structures for XboxBvhBuilder and traversal loops lifted to RayQuery (VICTORY_HW_RT, off)
+121d0dc8 2026-11-30 hwrt: BLAS memory budget, least recently named out, fence-safe (#3706)
+9046b2b3 2026-11-30 Merge PR #3894 (eleboucher): Shaders: scalar and dword buffer addresses ignore their two low bits, as the hardware does (misaligned access under Aftermath)
+cfb308ea 2026-11-30 Merge PR #3896 (nyxctura): Shaders: run the particle light atlas programs as local waves, not folded (indoor 4-8 fps -> 26-31 fps on NVIDIA)
+30911195 2026-11-30 Merge PR #3762 (SmallDevBigNothing): Fuse refresh sifting when write watch is kept
+d7ff6cb6 2026-11-30 Merge PR #3874 (stasadance): Shadow rays without structures are occluded, not lit: no grid of white dots in the shade
+
+--- COMMIT EDILMEMIS DEGISIKLIK OZETI ---
+
+--- BILINEN DOSYALAR ---
+scripts\play-foxhound.ps1 | 32700 byte | 11/30/2026 19:03:54
+  Ilgili ayar satirlari:
+  6: #   .\scripts\play-foxhound.ps1 -Exe ... -Dlss balanced -FrameGen
+  9: #   .\scripts\play-foxhound.ps1 -Exe ... -FrameGen -ForceMfg   3x DLSS frame generation on an RTX 40 through MFG Unlocker (a mod)
+  10: #   .\scripts\play-foxhound.ps1 -Exe ... -FgType fsr4 -FrameGen   AMD FSR 4 upscaling (quality) and FSR 4 frame generation (experimental)
+  12: #   .\scripts\play-foxhound.ps1 -Exe ... -More @{VICTORY_AMBIENT_SPECULAR='0'}   add or override switches
+  13: #   .\scripts\play-foxhound.ps1 -Exe ... -Preload             every shader and pipeline made first, with a progress
+  17: #   .\scripts\play-foxhound.ps1 -Exe ... -More VICTORY_AMBIENT_SPECULAR=0     the same where a hashtable
+  21: # victory-settings.txt under VICTORY_HOME, or in the repository folder by default. The script reads it at each start.
+  24: # the logs folder under VICTORY_HOME (default %LOCALAPPDATA%\victory).
+  25: # Every VICTORY_... switch is described in a comment where the code reads it.
+  36: [switch]$FrameGen,
+  37: # Frames shown for each one rendered with -FrameGen: 2 to 6 (more than 2 needs an RTX 50; the layer asks the
+  39: [ValidateRange(2, 6)][int]$FrameGenX = 2,
+  41: # and changes its amount while playing. Only with -FrameGenReady now: ready but off, Streamline's swap chain
+  43: [switch]$FrameGenReady,
+  45: [switch]$NoFrameGenReady,
+  46: # Which frame generation: auto (DLSS Frame Generation where it runs, else AMD's FSR 3), dlss, or fsr (FSR 3
+  47: # even on an RTX 40/50; 2X only). FSR 3 needs AMD's FidelityFX DLLs (VICTORY_FIDELITYFX_DIR, else
+  48: # amd-sdk\FidelityFX\bin here, where Get-AMD-FSR.cmd puts them) and DLSS for the upscaling, on either console.
+  49: # fsr4 (experimental, as `victory play --fg-type fsr4`): AMD's PC upscaler in place of DLSS (FSR 4 on RDNA 4,
+  50: # VICTORY_PC_FSR), its scene at -Dlss's size (quality where -Dlss is off), and with -FrameGen FSR 4 frame
+  51: # generation (VICTORY_FSR_FRAMEGEN=4, 2X). Same DLLs.
+  52: [ValidateSet('auto', 'dlss', 'fsr', 'fsr4')][string]$FgType = 'auto',
+  53: # Frames begin every 1/Fps s whatever the title asks (it asks 1/30). 1000, the default: no cap, a frame
+  55: [ValidateRange(1, 1000)][int]$Fps = 1000,
+  56: # -Fps also gives the title its own frame rate (VICTORY_FRAME_INTERVAL_MS), so that its simulation steps by the
+  58: # ran fast. -FixedStep: our clock alone (VICTORY_FRAME_INTERVAL_US), as before.
+  61: # Every shader and the loading pipelines made first (`victory preload`), then the game; the F1 menu's
+  62: # PRELOAD SHADERS starts this again with it.
+  73: # Switches to add or override: a hashtable (`-More @{VICTORY_X='1'}`), or, where a hashtable
+  82: # The F1 menu's "PRELOAD SHADERS" restarts this with -Preload (and VICTORY_PRELOAD=1, read here before the
+  84: $preload = $Preload -or $env:VICTORY_PRELOAD -eq '1'
+  85: # Its "CLEAR SHADER CACHE" restarts this with VICTORY_CLEAR_SHADERS=1 (read here too): the shaders and pipelines
+  86: # made so far are deleted before the game starts (`victory clear-shaders`).
+  87: $clearShaders = $env:VICTORY_CLEAR_SHADERS -eq '1'
+  88: # What the F1 menu saved: its own choices (VICTORY_MENU_...) stand in for this script's options, and its
+  90: $homeDir = if ($env:VICTORY_HOME) { $env:VICTORY_HOME } else { Join-Path $env:LOCALAPPDATA 'victory' }
+  91: $menuDir = if ($env:VICTORY_HOME) { $homeDir } else { $repo }
+  96: if ($line -match '^\s*(VICTORY_[A-Z0-9_]+)\s*=(.*)$') { $menu[$Matches[1]] = $Matches[2].Trim() }
+  99: $fpsWanted = $Fps
+  100: if ($menu.Contains('VICTORY_MENU_CONSOLE')) { $SeriesS = $menu['VICTORY_MENU_CONSOLE'] -eq 'series-s' }
+  101: if ($menu['VICTORY_MENU_RES'] -in '1440', '1080to1440', '4k') { $Res = $menu['VICTORY_MENU_RES'] }
+  102: $hasSavedDlss = $menu['VICTORY_MENU_DLSS'] -in 'off', 'dlaa', 'quality', 'balanced', 'performance', 'ultraperformance'
+  103: if ($hasSavedDlss) { $Dlss = $menu['VICTORY_MENU_DLSS'] }
+  104: $timesWanted = $FrameGenX
+  105: if ($menu.Contains('VICTORY_MENU_FRAMEGEN')) {
+  107: $FrameGen = $menu['VICTORY_MENU_FRAMEGEN'] -match '^[1-6]$'
+  108: if ($menu['VICTORY_MENU_FRAMEGEN'] -match '^[2-6]$') { $timesWanted = [int]$menu['VICTORY_MENU_FRAMEGEN'] }
+  110: if ($menu['VICTORY_MENU_FG_TYPE'] -in 'auto', 'dlss', 'fsr', 'fsr4') { $FgType = $menu['VICTORY_MENU_FG_TYPE'] }
+  112: # checked by scripts\get-mfg-unlocker.ps1) loaded by victory.exe, and 3x where frame generation is on at 2x. The
+  114: if ($menu.Contains('VICTORY_FORCE_MFG_RTX40')) { $ForceMfg = $menu['VICTORY_FORCE_MFG_RTX40'] -eq '1' }
+  116: if ($menu['VICTORY_MENU_FPS'] -match '^\d+$' -and [int]$menu['VICTORY_MENU_FPS'] -ge 1 -and [int]$menu['VICTORY_MENU_FPS'] -le 1000) { $fpsWanted = [int]$menu['VICTORY_MENU_FPS'] }
+  117: # Pipeline workers raise shader-build throughput but also increase the startup memory peak.
+  124: # Left off: VICTORY_RELAY=2, as fast as off on an RTX 5070 Ti (26.9 against 27.4 fps, the first cutscene's diner
+  127: VICTORY_THIN = '1'; VICTORY_JOIN_PARTS = '8'; VICTORY_RELAY_COPY = '1'; VICTORY_WIDE_BACK = '1'
+  128: VICTORY_CARD_REHASH_RUNS = '1'; VICTORY_JOIN_COPIES = '1'; VICTORY_CARD_STEPS = '2'
+  129: # Not VICTORY_CARD_AWAKE (a compute job kept running between submissions): slower in the game, 17.4 fps against
+  130: # 19.0 on an RTX 4070 Ti SUPER, and it held a menu back (#771). -More @{VICTORY_CARD_AWAKE='1'} turns it on.
+  131: VICTORY_CARD_BUFFERS_MIN_KB = '64'; VICTORY_INDIRECT_WINDOW = '1'; VICTORY_INDIRECT_BATCH = '2'
+  132: VICTORY_UPLOAD_AHEAD = '1'; VICTORY_SHOW_AFTER = '1'; VICTORY_MAP_THREADS = '1'
+  133: # Shader writes into big write-combined copies stay on the card (-5 ms a frame)
+  134: VICTORY_WC_NO_BACK = '1'; VICTORY_WC_NO_BACK_MIN_KB = '1024'
+  136: VICTORY_SOFT_VIEWS = 'copies'
+  138: VICTORY_TEXTURE_POOL = '1'; VICTORY_RIPE_BLOCKS = '0'; VICTORY_TEXTURE_NO_WAIT = '1'; VICTORY_TEXTURE_CATCHUP = '0'
+  139: VICTORY_TEXTURE_STAGE_MS = '32'; VICTORY_LEVELS_ON_DEMAND = 'auto'
+  140: # VICTORY_POOL_SMALL at its default (textures of 64 KiB and less at 4 KiB multiples in the pool): the 64 KiB
+  144: VICTORY_PRELUDE_UPLOADS = '1'; VICTORY_SHOW_NEW_LATER = '1'; VICTORY_POOL_SMALL = '1'; VICTORY_TABLED_REREAD = '1'
+  145: VICTORY_QUEUE_HOST_TEXTURES = '0'
+  147: VICTORY_HEAP_SYNC_FIRST = '1'; VICTORY_SYNC_IN_PLACE = '1'; VICTORY_SPANS_QUICK = '1'; VICTORY_SYNC_FINE = '1'
+  148: VICTORY_HEAP_SYNC_AT_SUBMIT = '1'
+  151: VICTORY_TEXSPK_PASS_MS = '8'; VICTORY_PASSES_HOT = '1'; VICTORY_HELPER_PRIORITY = '1'
+  153: VICTORY_AMBIENT = '0.8'; VICTORY_AMBIENT_AIR = '1.5'; VICTORY_AMBIENT_SPECULAR = '1'
+  155: VICTORY_EARLY_DEPTH = '1'
+  158: VICTORY_LEAVE_OUT = '02384a60fda6f2d0,731a39171b568298'
+  160: VICTORY_PIPELINE_BOOK = '1'
+  161: # Fewer makers on 16 GiB hosts reduce shader-build peak memory; `-More` can override.
+  164: VICTORY_PIPELINE_LOWEST = '0'; VICTORY_PIPELINE_WORKERS = $pipelineWorkers; VICTORY_PIPELINE_SLOW = '0'
+  166: VICTORY_SLOT_EVICT = '1'
+  167: VICTORY_ALLOCATOR_TRIM = '1'
+  168: VICTORY_BUDGET_PACK = '1'
+  175: # median 16.0 -> 16.4 fps. -More @{VICTORY_WINDOW_KB='4096'} restores the 4 MiB grid.
+  178: $settings.VICTORY_WINDOW_KB = '1024'; $settings.VICTORY_WINDOW_TAILS = '1'
+  181: if ($Res -eq '1440') { $settings.VICTORY_NATIVE_1440P = '1' }
+  182: elseif ($Res -eq '1080to1440') { $settings.VICTORY_RENDER_1080P = '1' }
+  184: # Where victory.exe keeps NVIDIA's and AMD's files (its get-dlss and get-fsr, and its first start): VICTORY_HOME,
+  185: # else %LOCALAPPDATA%\victory. Looked in after this repository's own folders, as victory.exe looks there before
+  186: # its own: without it, a PC set up with victory.exe ran this launcher without DLSS and said so only in this
+  188: $victoryHome = if ($env:VICTORY_HOME) { $env:VICTORY_HOME } else { Join-Path $env:LOCALAPPDATA 'victory' }
+  189: if ($Dlss -ne 'off' -and $FgType -ne 'fsr4') {
+  190: # NVIDIA's files: where VICTORY_STREAMLINE_DIR says, else where Get-NVIDIA-DLSS.cmd puts them, else victory.exe's.
+  191: $sl = if ($env:VICTORY_STREAMLINE_DIR) { $env:VICTORY_STREAMLINE_DIR } else {
+  199: $settings.VICTORY_DLSS = '1'; $settings.VICTORY_DLSS_MODE = $Dlss; $settings.VICTORY_STREAMLINE_DIR = $sl
+  200: if ($FrameGen) { $settings.VICTORY_FRAMEGEN = '1'; $settings.VICTORY_FRAMEGEN_X = [string]$timesWanted }
+  201: elseif ($FrameGenReady -and -not $NoFrameGenReady) { $settings.VICTORY_FRAMEGEN = '1'; $settings.VICTORY_FRAMEGEN_X = '0' }   # ready, off
+  205: if ($settings.VICTORY_FRAMEGEN -eq '1') {
+  206: $settings.VICTORY_TEXTURE_ROOM_PERCENT = if ($FrameGen -and $timesWanted -gt 2) { '74' } elseif ($FrameGen) { '80' } else { '86' }
+  208: $settings.VICTORY_FRAMEGEN_ROOM_RESERVE = '1'
+  212: Write-Host "repository folder fetches them from NVIDIA once (about 70 MB); VICTORY_STREAMLINE_DIR names another folder."
+  215: # AMD's FidelityFX DLLs: where VICTORY_FIDELITYFX_DIR says, else where Get-AMD-FSR.cmd puts them, else victory.exe's.
+  216: $fx = if ($env:VICTORY_FIDELITYFX_DIR) { $env:VICTORY_FIDELITYFX_DIR } else {
+  218: Where-Object { Test-Path (Join-Path $_ 'amd_fidelityfx_framegeneration_dx12.dll') } | Select-Object -First 1
+victory-settings.txt | YOK
+victory.toml | YOK
+crates\victory-gpu\src\streamline.rs | 182692 byte | 11/30/2026 19:03:54
+crates\victory-gpu\src\streamline\fsr.rs | 57656 byte | 11/30/2026 19:03:54
+crates\victory-gpu\src\streamline\fsr4.rs | YOK
+crates\victory-hle\src\modules\fidelityfx.rs | 24761 byte | 11/30/2026 19:03:54
+apps\victory\src\run.rs | 92467 byte | 11/30/2026 19:03:54
+target\release\victory.exe | YOK
+
+--- STREAMLINE KLASORUNDEKI DOSYALAR ---
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\nvidia-30.01\crates\victory-gpu\src\streamline\abi.rs
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\nvidia-30.01\crates\victory-gpu\src\streamline\fg_rect.rs
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\nvidia-30.01\crates\victory-gpu\src\streamline\fsr.rs
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\nvidia-30.01\crates\victory-gpu\src\streamline\plan.rs
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\nvidia-30.01\crates\victory-gpu\src\streamline\probe.rs
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\nvidia-30.01\crates\victory-gpu\src\streamline\fsr\camera.rs
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\nvidia-30.01\crates\victory-gpu\src\streamline\probe\combined.rs
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\nvidia-30.01\crates\victory-gpu\src\streamline\probe\fg.rs
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\nvidia-30.01\crates\victory-gpu\src\streamline\probe\io.rs
+
+--- FSR / FRAMEGEN / SWAPCHAIN KOD ESLESMELERI ---
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\nvidia-30.01\crates\victory-gpu\src\streamline\fg_rect.rs:4: //! bars)", `ffx_framegeneration.h`). Off by default: the rectangle is the
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\nvidia-30.01\crates\victory-gpu\src\streamline\fsr.rs:5: //! - `VICTORY_FSR_FRAMEGEN=1`: our swap chain is FidelityFX's frame
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\nvidia-30.01\crates\victory-gpu\src\streamline\fsr.rs:12: //!   and `amd_fidelityfx_framegeneration_dx12.dll` (AMD's signed DLLs of the
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\nvidia-30.01\crates\victory-gpu\src\streamline\fsr.rs:41: const FRAMEGEN: &str = "amd_fidelityfx_framegeneration_dx12.dll";
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\nvidia-30.01\crates\victory-gpu\src\streamline\fsr.rs:43: // Structure types (ffx_api.h, ffx_framegeneration.h, ffx_api_dx12.h,
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\nvidia-30.01\crates\victory-gpu\src\streamline\fsr.rs:44: // ffx_api_framegeneration_dx12.h of FidelityFX SDK 2.x).
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\nvidia-30.01\crates\victory-gpu\src\streamline\fsr.rs:50: /// `ffxCreateContextDescFrameGenerationHudless` (a header and one format, laid
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\nvidia-30.01\crates\victory-gpu\src\streamline\fsr.rs:66: /// Dispatch flag: draws the tear and pacing lines (`VICTORY_FSR_FRAMEGEN_DEBUG=1`).
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\nvidia-30.01\crates\victory-gpu\src\streamline\fsr.rs:232: struct CreateFrameGeneration {
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\nvidia-30.01\crates\victory-gpu\src\streamline\fsr.rs:246: type FrameGenerationCallback = unsafe extern "C" fn(params: *mut Header, user: *mut c_void) -> u32;
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\nvidia-30.01\crates\victory-gpu\src\streamline\fsr.rs:249: struct ConfigureFrameGeneration {
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\nvidia-30.01\crates\victory-gpu\src\streamline\fsr.rs:254: frame_generation_callback: Option<FrameGenerationCallback>,
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\nvidia-30.01\crates\victory-gpu\src\streamline\fsr.rs:360: /// `VICTORY_FSR_FRAMEGEN=1`.
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\nvidia-30.01\crates\victory-gpu\src\streamline\fsr.rs:362: std::env::var("VICTORY_FSR_FRAMEGEN").is_ok_and(|v| matches!(v.trim(), "1" | "4"))
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\nvidia-30.01\crates\victory-gpu\src\streamline\fsr.rs:367: *ENABLED.get_or_init(|| std::env::var("VICTORY_FSR_FRAMEGEN").is_ok_and(|v| v.trim() == "4"))
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\nvidia-30.01\crates\victory-gpu\src\streamline\fsr.rs:598: let swap_chain = unsafe { IDXGISwapChain4::from_raw(made) };
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\nvidia-30.01\crates\victory-gpu\src\streamline\fsr.rs:679: let off = ConfigureFrameGeneration {
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\nvidia-30.01\crates\victory-gpu\src\streamline\fsr.rs:928: let mut configure = ConfigureFrameGeneration {
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\nvidia-30.01\crates\victory-gpu\src\streamline\fsr.rs:1023: let mut create = CreateFrameGeneration {
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\nvidia-30.01\crates\victory-gpu\src\streamline\fsr.rs:1085: /// `VICTORY_FSR_FRAMEGEN_DEBUG=1`: tear and pacing lines drawn.
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\nvidia-30.01\crates\victory-gpu\src\streamline\fsr.rs:1089: if std::env::var("VICTORY_FSR_FRAMEGEN_DEBUG").is_ok_and(|v| v.trim() == "1") {
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\nvidia-30.01\crates\victory-gpu\src\streamline\fsr.rs:1199: assert_eq!(size_of::<CreateFrameGeneration>(), 40);
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\nvidia-30.01\crates\victory-gpu\src\streamline\fsr.rs:1201: assert_eq!(std::mem::offset_of!(ConfigureFrameGeneration, hudless_color), 64);
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\nvidia-30.01\crates\victory-gpu\src\streamline\fsr.rs:1202: assert_eq!(std::mem::offset_of!(ConfigureFrameGeneration, generation_rect), 120);
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\nvidia-30.01\crates\victory-gpu\src\streamline\fsr.rs:1203: assert_eq!(std::mem::offset_of!(ConfigureFrameGeneration, frame_id), 136);
+C:\Users\yigit\AppData\Local\AmericasLauncher\sources\nvidia-30.01\crates\victory-gpu\src\streamline\fsr.rs:1204: assert_eq!(size_of::<ConfigureFrameGeneration>(), 144);
