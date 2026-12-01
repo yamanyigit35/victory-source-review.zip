@@ -1,0 +1,63 @@
+﻿VICTORY FIDELITYFX DLL AUDIT
+Date: 2026-12-01 03:37:23 +03:00
+Computer: DESKTOP-805E2AJ
+User: yigit
+
+===== FOLDER: C:\Users\yigit\AppData\Local\AmericasLauncher\sources\custom\amd-sdk\FidelityFX\bin =====
+Folder not found.
+
+===== FOLDER: C:\Users\yigit\AppData\Local\AmericasLauncher\sources\nvidia\amd-sdk\FidelityFX\bin =====
+FILE: C:\Users\yigit\AppData\Local\AmericasLauncher\sources\nvidia\amd-sdk\FidelityFX\bin\amd_fidelityfx_loader_dx12.dll
+Size: 39184
+LastWriteTime: 11/28/2026 02:16:50
+FileVersion: 2.3.0.4555
+ProductVersion: 2.3.0.0
+SignatureStatus: Valid
+Signer: CN=Advanced Micro Devices, O=Advanced Micro Devices, S=California, C=US
+SHA256: E2191D3C0828BE45EB8AFFD4E3EC0378F2293ADC345B772A7170EDCF3B021ECB
+
+FILE: C:\Users\yigit\AppData\Local\AmericasLauncher\sources\nvidia\amd-sdk\FidelityFX\bin\amd_fidelityfx_framegeneration_dx12.dll
+Size: 29679376
+LastWriteTime: 11/28/2026 02:16:52
+FileVersion: 4.0.2.4555
+ProductVersion: 4.0.2.0
+SignatureStatus: Valid
+Signer: CN=Advanced Micro Devices, O=Advanced Micro Devices, S=California, C=US
+SHA256: E6843252F58B0341A0D80F6A20BC0D840643EE95BC48C22CAC08745344577BB6
+
+MISSING: C:\Users\yigit\AppData\Local\AmericasLauncher\sources\nvidia\amd-sdk\FidelityFX\bin\amd_fidelityfx_upscaler_dx12.dll
+
+===== FOLDER: C:\Users\yigit\AppData\Local\victory\amd-fidelityfx =====
+FILE: C:\Users\yigit\AppData\Local\victory\amd-fidelityfx\amd_fidelityfx_loader_dx12.dll
+Size: 39184
+LastWriteTime: 11/28/2026 03:28:57
+FileVersion: 2.3.0.4555
+ProductVersion: 2.3.0.0
+SignatureStatus: Valid
+Signer: CN=Advanced Micro Devices, O=Advanced Micro Devices, S=California, C=US
+SHA256: E2191D3C0828BE45EB8AFFD4E3EC0378F2293ADC345B772A7170EDCF3B021ECB
+
+FILE: C:\Users\yigit\AppData\Local\victory\amd-fidelityfx\amd_fidelityfx_framegeneration_dx12.dll
+Size: 29679376
+LastWriteTime: 11/28/2026 03:28:59
+FileVersion: 4.0.2.4555
+ProductVersion: 4.0.2.0
+SignatureStatus: Valid
+Signer: CN=Advanced Micro Devices, O=Advanced Micro Devices, S=California, C=US
+SHA256: E6843252F58B0341A0D80F6A20BC0D840643EE95BC48C22CAC08745344577BB6
+
+FILE: C:\Users\yigit\AppData\Local\victory\amd-fidelityfx\amd_fidelityfx_upscaler_dx12.dll
+Size: 57664272
+LastWriteTime: 11/27/2026 23:21:12
+FileVersion: 4.1.2.4555
+ProductVersion: 4.1.2.0
+SignatureStatus: Valid
+Signer: CN=Advanced Micro Devices, O=Advanced Micro Devices, S=California, C=US
+SHA256: AAD4FCCCCB29084A655F9A4F9F613BD22C8C03FB4A0F8840148CC6543B4CCACE
+
+
+===== FOLDER: C:\Users\yigit\AppData\Local\victory\fidelityfx =====
+Folder not found.
+
+===== CUSTOM RUNNER SETTINGS =====
+Not found: C:\Users\yigit\AppData\Local\AmericasLauncher\sources\custom\victory-settings.txt
