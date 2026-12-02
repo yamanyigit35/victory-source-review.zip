@@ -1,0 +1,2148 @@
+
+========== C:\Users\yigit\AppData\Local\AmericasLauncher\sources\nvidia\crates\victory-gpu\src\streamline.rs ==========
+
+  crates\victory-gpu\src\streamline.rs:1://! NVIDIA DLSS Super Resolution and DLSS Frame Generation through NVIDIA
+  crates\victory-gpu\src\streamline.rs:2://! Streamline, loaded at run time from a folder of the user's; both off by
+  crates\victory-gpu\src\streamline.rs:3://! default.
+  crates\victory-gpu\src\streamline.rs:4://!
+> crates\victory-gpu\src\streamline.rs:5://! - `VICTORY_DLSS=1`: the title's FidelityFX upscaling (its `ffxDispatch`,
+  crates\victory-gpu\src\streamline.rs:6://!   served by `victory_hle::modules::fidelityfx`) is done by DLSS instead,
+  crates\victory-gpu\src\streamline.rs:7://!   from the same colour, depth, motion vectors, exposure and reactive mask
+  crates\victory-gpu\src\streamline.rs:8://!   into the same output, at the same place of the title's command list.
+  crates\victory-gpu\src\streamline.rs:9://!   `VICTORY_DLSS_MODE` (dlaa, quality, balanced, performance,
+  crates\victory-gpu\src\streamline.rs:10://!   ultraperformance) is the render scale the app patches the title's
+  crates\victory-gpu\src\streamline.rs:11://!   renderer to; the DLSS mode follows the sizes the title then passes.
+  crates\victory-gpu\src\streamline.rs:12://!   `VICTORY_DLSS_PRESET` (default, j, k, l, m) picks the model.
+  crates\victory-gpu\src\streamline.rs:78:    /// `VICTORY_STREAMLINE_PRESENT=1`: with DLSS and no frame generation,
+  crates\victory-gpu\src\streamline.rs:79:    /// our swap chain is Streamline's proxy of it, so that Streamline sees
+  crates\victory-gpu\src\streamline.rs:80:    /// the presents (its bookkeeping per frame).
+  crates\victory-gpu\src\streamline.rs:81:    pub present_hook: bool,
+> crates\victory-gpu\src\streamline.rs:82:    /// `VICTORY_FSR_FRAMEGEN=1`: AMD FSR 3 frame generation where DLSS Frame
+  crates\victory-gpu\src\streamline.rs:83:    /// Generation does not run ([`fsr`]), from `fidelityfx_dir`
+  crates\victory-gpu\src\streamline.rs:84:    /// (`VICTORY_FIDELITYFX_DIR`).
+> crates\victory-gpu\src\streamline.rs:85:    pub fsr_framegen: bool,
+> crates\victory-gpu\src\streamline.rs:86:    /// AMD FidelityFX SDK 4.1.2 upscaling (`VICTORY_FSR4=1`).
+> crates\victory-gpu\src\streamline.rs:87:    pub fsr4_upscaler: bool,
+  crates\victory-gpu\src\streamline.rs:88:    pub fidelityfx_dir: PathBuf,
+  crates\victory-gpu\src\streamline.rs:89:    /// The Series S profile (the caller sets it; from the environment,
+  crates\victory-gpu\src\streamline.rs:90:    /// `VICTORY_MENU_CONSOLE=series-s`). Without DLSS the title's own
+> crates\victory-gpu\src\streamline.rs:91:    /// FidelityFX upscales, made for the Series S sizes only: FSR 3 frame
+  crates\victory-gpu\src\streamline.rs:92:    /// generation, which needs that upscaling, runs on Series X with DLSS on
+ly.
+  crates\victory-gpu\src\streamline.rs:93:    pub series_s: bool,
+  crates\victory-gpu\src\streamline.rs:94:}
+  crates\victory-gpu\src\streamline.rs:95:
+  crates\victory-gpu\src\streamline.rs:96:impl Asked {
+  crates\victory-gpu\src\streamline.rs:97:    /// The switches; an unknown mode or preset name is an error.
+  crates\victory-gpu\src\streamline.rs:98:    pub fn from_env() -> Result<Self, String> {
+  crates\victory-gpu\src\streamline.rs:99:        let var = |name: &str| std::env::var(name).ok();
+  crates\victory-gpu\src\streamline.rs:100:        let on = |name: &str| var(name).is_some_and(|v| v.trim() == "1");
+  crates\victory-gpu\src\streamline.rs:101:        let framegen = on("VICTORY_FRAMEGEN");
+> crates\victory-gpu\src\streamline.rs:102:        let fsr_framegen = fsr::asked_from_env();
+> crates\victory-gpu\src\streamline.rs:103:        let fsr4_upscaler = on("VICTORY_FSR4");
+> crates\victory-gpu\src\streamline.rs:104:        if fsr4_upscaler && (on("VICTORY_DLSS") || framegen || fsr_framegen)
+ {
+> crates\victory-gpu\src\streamline.rs:105:            return Err("VICTORY_FSR4=1 cannot be combined with VICTORY_DLSS,
+ VICTORY_FRAMEGEN or VICTORY_FSR_FRAMEGEN".into());
+  crates\victory-gpu\src\streamline.rs:106:        }
+  crates\victory-gpu\src\streamline.rs:107:        let mode = match var("VICTORY_DLSS_MODE") {
+  crates\victory-gpu\src\streamline.rs:108:            Some(name) => Mode::from_name(&name).ok_or_else(|| {
+  crates\victory-gpu\src\streamline.rs:109:                format!("VICTORY_DLSS_MODE={name}: not one of dlaa, quality,
+ balanced, performance, ultraperformance")
+  crates\victory-gpu\src\streamline.rs:110:            })?,
+  crates\victory-gpu\src\streamline.rs:111:            // Frame generation alone keeps the scene at the output's size.
+> crates\victory-gpu\src\streamline.rs:112:            None if (framegen || fsr_framegen) && !on("VICTORY_DLSS") => Mod
+e::Dlaa,
+  crates\victory-gpu\src\streamline.rs:113:            None => Mode::Quality,
+  crates\victory-gpu\src\streamline.rs:114:        };
+  crates\victory-gpu\src\streamline.rs:115:        let preset = match var("VICTORY_DLSS_PRESET") {
+  crates\victory-gpu\src\streamline.rs:116:            Some(name) => plan::preset(&name)
+  crates\victory-gpu\src\streamline.rs:117:                .ok_or_else(|| format!("VICTORY_DLSS_PRESET={name}: not one
+of default, e, f, j, k, l, m"))?,
+  crates\victory-gpu\src\streamline.rs:118:            None => 0,
+  crates\victory-gpu\src\streamline.rs:119:        };
+  crates\victory-gpu\src\streamline.rs:128:            reactive: var("VICTORY_DLSS_REACTIVE").is_none_or(|v| v.trim() !
+= "0"),
+  crates\victory-gpu\src\streamline.rs:129:            log_dir: var("VICTORY_STREAMLINE_LOG").filter(|v| !v.trim().is_e
+mpty() && v.trim() != "0").map(PathBuf::from),
+  crates\victory-gpu\src\streamline.rs:130:            hudless: var("VICTORY_FRAMEGEN_HUDLESS").is_none_or(|v| v.trim()
+ != "0"),
+  crates\victory-gpu\src\streamline.rs:131:            present_hook: on("VICTORY_STREAMLINE_PRESENT"),
+> crates\victory-gpu\src\streamline.rs:132:            fsr_framegen,
+> crates\victory-gpu\src\streamline.rs:133:            fsr4_upscaler,
+  crates\victory-gpu\src\streamline.rs:134:            fidelityfx_dir: fsr::dir_from_env(),
+  crates\victory-gpu\src\streamline.rs:135:            series_s: var("VICTORY_MENU_CONSOLE").is_some_and(|c| c.trim() =
+= "series-s"),
+  crates\victory-gpu\src\streamline.rs:136:        })
+  crates\victory-gpu\src\streamline.rs:137:    }
+  crates\victory-gpu\src\streamline.rs:138:
+  crates\victory-gpu\src\streamline.rs:139:    pub fn any(&self) -> bool {
+  crates\victory-gpu\src\streamline.rs:140:        self.dlss || self.framegen
+  crates\victory-gpu\src\streamline.rs:148:    pub dlss: bool,
+  crates\victory-gpu\src\streamline.rs:149:    pub framegen: bool,
+  crates\victory-gpu\src\streamline.rs:150:    /// AMD's DLLs for FSR 3 frame generation are in (it runs if DLSS Frame
+  crates\victory-gpu\src\streamline.rs:151:    /// Generation does not).
+> crates\victory-gpu\src\streamline.rs:152:    pub fsr_framegen: bool,
+> crates\victory-gpu\src\streamline.rs:153:    /// AMD FidelityFX SDK 4.1.2 upscaler DLLs loaded.
+> crates\victory-gpu\src\streamline.rs:154:    pub fsr4_upscaler: bool,
+  crates\victory-gpu\src\streamline.rs:155:}
+  crates\victory-gpu\src\streamline.rs:156:
+> crates\victory-gpu\src\streamline.rs:157:/// One upscaling the title asked for: a FidelityFX `ffxDispatch` of an
+> crates\victory-gpu\src\streamline.rs:158:/// upscale, in its own terms (`victory_hle::modules::fidelityfx` reads it).
+  crates\victory-gpu\src\streamline.rs:159:#[derive(Clone, Copy, Debug)]
+> crates\victory-gpu\src\streamline.rs:160:pub struct Upscale {
+  crates\victory-gpu\src\streamline.rs:161:    /// The FidelityFX context.
+  crates\victory-gpu\src\streamline.rs:162:    pub context: usize,
+  crates\victory-gpu\src\streamline.rs:163:    /// The title's command list.
+  crates\victory-gpu\src\streamline.rs:164:    pub list: *const Object,
+  crates\victory-gpu\src\streamline.rs:165:    /// Colour, depth, motion vectors, exposure, reactive mask, transparency
+  crates\victory-gpu\src\streamline.rs:166:    /// and composition mask, output: the title's resource (null if none) an
+d
+  crates\victory-gpu\src\streamline.rs:167:    /// the FidelityFX state it is in.
+  crates\victory-gpu\src\streamline.rs:174:    /// Additional sharpening amount, in the SDK's 0..=1 range.
+  crates\victory-gpu\src\streamline.rs:175:    pub sharpness: f32,
+  crates\victory-gpu\src\streamline.rs:176:    /// Scale from view-space units to metres.
+  crates\victory-gpu\src\streamline.rs:177:    pub view_space_to_meters_factor: f32,
+> crates\victory-gpu\src\streamline.rs:178:    /// FFX dispatch-specific flags (distinct from context creation flags).
+> crates\victory-gpu\src\streamline.rs:179:    pub dispatch_flags: u32,
+  crates\victory-gpu\src\streamline.rs:180:}
+  crates\victory-gpu\src\streamline.rs:181:
+  crates\victory-gpu\src\streamline.rs:182:// SAFETY: pointers to title objects that live until the list has run (the
+  crates\victory-gpu\src\streamline.rs:183:// title's part, as on the console); nothing else is shared.
+> crates\victory-gpu\src\streamline.rs:184:unsafe impl Send for Upscale {}
+  crates\victory-gpu\src\streamline.rs:185:
+  crates\victory-gpu\src\streamline.rs:186:pub const COLOUR: usize = 0;
+  crates\victory-gpu\src\streamline.rs:187:pub const DEPTH: usize = 1;
+  crates\victory-gpu\src\streamline.rs:188:pub const MOTION: usize = 2;
+  crates\victory-gpu\src\streamline.rs:189:pub const EXPOSURE: usize = 3;
+  crates\victory-gpu\src\streamline.rs:190:pub const REACTIVE: usize = 4;
+  crates\victory-gpu\src\streamline.rs:191:pub const OUTPUT: usize = 6;
+  crates\victory-gpu\src\streamline.rs:328:
+  crates\victory-gpu\src\streamline.rs:329:/// The driver's DLSS refused the evaluations Streamline gave it ("NGX
+  crates\victory-gpu\src\streamline.rs:330:/// evaluate feature failed", reported through [`log_message`]), and how
+  crates\victory-gpu\src\streamline.rs:331:/// many. Once nearly every one fails ([`dlss_failing`]), DLSS is left alone
+> crates\victory-gpu\src\streamline.rs:332:/// for the run and the title's own FidelityFX upscales again: a refused
+  crates\victory-gpu\src\streamline.rs:333:/// evaluation leaves the output as it was, so the screen stayed black with
+  crates\victory-gpu\src\streamline.rs:334:/// the sound and subtitles running (#449: an RTX 5060 Ti with the NVIDIA
+  crates\victory-gpu\src\streamline.rs:335:/// App's DLSS override, which loads its own Streamline plugins and asked
+  crates\victory-gpu\src\streamline.rs:336:/// every DLSS mode for a 2560x1440 render while the title rendered
+  crates\victory-gpu\src\streamline.rs:337:/// 1280x720; 599 of about 600 evaluations failed with 0xbad00005).
+  crates\victory-gpu\src\streamline.rs:338:static NGX_FAILED: AtomicU64 = AtomicU64::new(0);
+  crates\victory-gpu\src\streamline.rs:339:static DLSS_GIVEN_UP: AtomicBool = AtomicBool::new(false);
+  crates\victory-gpu\src\streamline.rs:356:        tracing::error!(
+  crates\victory-gpu\src\streamline.rs:357:            failed,
+  crates\victory-gpu\src\streamline.rs:358:            evaluated = EVALUATED_ALL.load(Relaxed),
+  crates\victory-gpu\src\streamline.rs:359:            last = text,
+> crates\victory-gpu\src\streamline.rs:360:            "DLSS: the driver refused nearly every upscaling, which leaves t
+he picture black; DLSS and frame generation are off for this run and the game's own FSR upscales.              If the N
+VIDIA App has a DLSS override on for this game (Graphics > the program > DLSS Override), turn it off"
+  crates\victory-gpu\src\streamline.rs:361:        );
+> crates\victory-gpu\src\streamline.rs:362:        // Frame generation stops too (see `upscale`): with nothing noted it
+ would show stale frames.
+  crates\victory-gpu\src\streamline.rs:363:        FG_WANTED.store(0, Relaxed);
+  crates\victory-gpu\src\streamline.rs:364:    }
+  crates\victory-gpu\src\streamline.rs:365:}
+  crates\victory-gpu\src\streamline.rs:366:static FG_STATUS: AtomicU32 = AtomicU32::new(0);
+  crates\victory-gpu\src\streamline.rs:367:/// Presents with frame generation on, and frames it showed, in all.
+  crates\victory-gpu\src\streamline.rs:368:static FG_ON_ALL: AtomicU64 = AtomicU64::new(0);
+  crates\victory-gpu\src\streamline.rs:369:static FG_SHOWN_ALL: AtomicU64 = AtomicU64::new(0);
+  crates\victory-gpu\src\streamline.rs:375:/// Loads Streamline from `asked.dir` and asks for what `asked` names; call
+  crates\victory-gpu\src\streamline.rs:376:/// once, before the host device is made (`crate::host::host`) and before th
+e
+  crates\victory-gpu\src\streamline.rs:377:/// title's imports are bound. Fails soft: what is not there is logged and
+  crates\victory-gpu\src\streamline.rs:378:/// left off.
+> crates\victory-gpu\src\streamline.rs:379:pub fn init(asked: &Asked) -> Available {
+  crates\victory-gpu\src\streamline.rs:380:    let mut files_missing = false;
+  crates\victory-gpu\src\streamline.rs:381:    let available = if !asked.any() {
+  crates\victory-gpu\src\streamline.rs:382:        Available::default()
+  crates\victory-gpu\src\streamline.rs:383:    } else {
+  crates\victory-gpu\src\streamline.rs:384:        match load_and_init(asked, true) {
+  crates\victory-gpu\src\streamline.rs:385:            Ok(available) => available,
+  crates\victory-gpu\src\streamline.rs:386:            Err(why) => {
+  crates\victory-gpu\src\streamline.rs:403:        Some(NoDlss::Card)
+  crates\victory-gpu\src\streamline.rs:404:    };
+  crates\victory-gpu\src\streamline.rs:405:    // FSR 3 frame generation needs DLSS for the upscaling, on either consol
+e. On Series X the
+  crates\victory-gpu\src\streamline.rs:406:    // title's own FidelityFX takes the Series S sizes only and the title fa
+ils without DLSS; on
+> crates\victory-gpu\src\streamline.rs:407:    // Series S, with its own FidelityFX upscaler running beside our frame g
+eneration, the title
+  crates\victory-gpu\src\streamline.rs:408:    // stopped on a check (0x80000003 at +0x2219650) seconds into the start
+(2026-11-27: muted
+  crates\victory-gpu\src\streamline.rs:409:    // runs here, issues #272, #308 and #331; with DLSS on, both consoles ra
+n).
+> crates\victory-gpu\src\streamline.rs:410:    let fsr_needs_dlss = asked.fsr_framegen && !available.dlss;
+  crates\victory-gpu\src\streamline.rs:411:    if fsr_needs_dlss {
+  crates\victory-gpu\src\streamline.rs:412:        tracing::warn!(
+  crates\victory-gpu\src\streamline.rs:413:            "FSR 3 frame generation stays off: it needs DLSS for the upscali
+ng, which is off, or this card or these files do not give; without it the title stops at the start"
+  crates\victory-gpu\src\streamline.rs:414:        );
+  crates\victory-gpu\src\streamline.rs:415:    }
+> crates\victory-gpu\src\streamline.rs:416:    let fsr_framegen = asked.fsr_framegen && !fsr_needs_dlss && fsr::init(&a
+sked.fidelityfx_dir);
+> crates\victory-gpu\src\streamline.rs:417:    let fsr4_upscaler = asked.fsr4_upscaler && fsr4::init(&asked.fidelityfx_
+dir);
+  crates\victory-gpu\src\streamline.rs:418:    let _ = FACTS.set(Facts {
+  crates\victory-gpu\src\streamline.rs:419:        adapter: default_adapter().map(|a| a.0).unwrap_or_default(),
+  crates\victory-gpu\src\streamline.rs:420:        no_dlss,
+  crates\victory-gpu\src\streamline.rs:421:        files_missing,
+  crates\victory-gpu\src\streamline.rs:422:        dlss_fg_asked: asked.framegen,
+  crates\victory-gpu\src\streamline.rs:423:        dlss_fg_supported: available.framegen,
+> crates\victory-gpu\src\streamline.rs:424:        fsr_asked: asked.fsr_framegen,
+> crates\victory-gpu\src\streamline.rs:425:        fsr_loaded: fsr_framegen,
+  crates\victory-gpu\src\streamline.rs:426:        fsr_needs_dlss,
+  crates\victory-gpu\src\streamline.rs:427:    });
+> crates\victory-gpu\src\streamline.rs:428:    Available { fsr_framegen, fsr4_upscaler, ..available }
+  crates\victory-gpu\src\streamline.rs:429:}
+  crates\victory-gpu\src\streamline.rs:430:
+  crates\victory-gpu\src\streamline.rs:431:/// What the start found out about frame generation on this card ([`notice`]
+).
+  crates\victory-gpu\src\streamline.rs:432:struct Facts {
+  crates\victory-gpu\src\streamline.rs:433:    adapter: String,
+  crates\victory-gpu\src\streamline.rs:434:    /// Why DLSS upscaling is not running (`None`: it runs).
+  crates\victory-gpu\src\streamline.rs:435:    no_dlss: Option<NoDlss>,
+  crates\victory-gpu\src\streamline.rs:611:        preset = asked.preset,
+  crates\victory-gpu\src\streamline.rs:612:        "Streamline loaded (manual hooking, no downloads)"
+  crates\victory-gpu\src\streamline.rs:613:    );
+  crates\victory-gpu\src\streamline.rs:614:    let _ = PLAN.set(Plan { asked: asked.clone(), dlss, framegen });
+> crates\victory-gpu\src\streamline.rs:615:    Ok(Available { dlss, framegen, fsr_framegen: false, fsr4_upscaler: false
+ })
+  crates\victory-gpu\src\streamline.rs:616:}
+  crates\victory-gpu\src\streamline.rs:617:
+  crates\victory-gpu\src\streamline.rs:618:/// Logs whether a feature is supported, with its requirements; whether it i
+s.
+  crates\victory-gpu\src\streamline.rs:619:fn report(name: &str, feature: u32, supported: Result<(), String>, sl: &Sl)
+-> bool {
+  crates\victory-gpu\src\streamline.rs:620:    let mut requirements: abi::FeatureRequirements = unsafe_zeroed_requireme
+nts();
+  crates\victory-gpu\src\streamline.rs:621:    // SAFETY: a structure to fill.
+  crates\victory-gpu\src\streamline.rs:622:    let asked = unsafe { (sl.get_feature_requirements)(feature, &mut require
+ments) };
+  crates\victory-gpu\src\streamline.rs:879:}
+  crates\victory-gpu\src\streamline.rs:880:
+  crates\victory-gpu\src\streamline.rs:881:/// Whether the title's FidelityFX calls are to be served (DLSS or frame
+  crates\victory-gpu\src\streamline.rs:882:/// generation is on): `victory_hle` then puts its own in front of them.
+> crates\victory-gpu\src\streamline.rs:883:pub fn serving() -> bool {
+> crates\victory-gpu\src\streamline.rs:884:    PLAN.get().is_some_and(|p| p.dlss || p.framegen) || fsr::noting() || fsr
+4::serving()
+  crates\victory-gpu\src\streamline.rs:885:}
+  crates\victory-gpu\src\streamline.rs:886:
+> crates\victory-gpu\src\streamline.rs:887:/// Whether DLSS is to take the title's upscale dispatches (`VICTORY_DLSS=1`
+  crates\victory-gpu\src\streamline.rs:888:/// and Streamline loaded).
+  crates\victory-gpu\src\streamline.rs:889:pub fn upscaling() -> bool {
+  crates\victory-gpu\src\streamline.rs:890:    PLAN.get().is_some_and(|p| p.dlss)
+  crates\victory-gpu\src\streamline.rs:891:}
+  crates\victory-gpu\src\streamline.rs:892:
+  crates\victory-gpu\src\streamline.rs:893:/// The host device is made: Streamline is given it (`slSetD3DDevice`), the
+  crates\victory-gpu\src\streamline.rs:894:/// feature functions are fetched, and, for frame generation, the direct
+  crates\victory-gpu\src\streamline.rs:1100:/// The upscaling `up` asked for on the title's thread: DLSS records it at
+  crates\victory-gpu\src\streamline.rs:1101:/// this place of the title's list instead (or, with frame generation alone
+,
+  crates\victory-gpu\src\streamline.rs:1102:/// its inputs are noted there for the present); the title's own runs
+  crates\victory-gpu\src\streamline.rs:1103:/// otherwise.
+> crates\victory-gpu\src\streamline.rs:1104:pub fn upscale(up: &Upscale) -> Taken {
+  crates\victory-gpu\src\streamline.rs:1105:    // DLSS given up: the title's own upscaling alone, as in a start withou
+t NVIDIA's files.
+  crates\victory-gpu\src\streamline.rs:1106:    // Nothing is noted for frame generation (turned off with it, `ngx_eval
+uate_failed`): the
+  crates\victory-gpu\src\streamline.rs:1107:    // title's FidelityFX beside our frame generation stops the title on a
+check (+0x2219650).
+  crates\victory-gpu\src\streamline.rs:1108:    if DLSS_GIVEN_UP.load(Relaxed) {
+  crates\victory-gpu\src\streamline.rs:1109:        return Taken::No("the driver refused DLSS's upscalings (DLSS and fr
+ame generation are off for the run)");
+  crates\victory-gpu\src\streamline.rs:1110:    }
+  crates\victory-gpu\src\streamline.rs:1111:    let plan = PLAN.get();
+  crates\victory-gpu\src\streamline.rs:1152:
+  crates\victory-gpu\src\streamline.rs:1153:/// What an upscaling's textures must be for DLSS, checked on the title's
+  crates\victory-gpu\src\streamline.rs:1154:/// thread (the title's own runs if not): host textures, in states they can
+  crates\victory-gpu\src\streamline.rs:1155:/// be in.
+> crates\victory-gpu\src\streamline.rs:1156:fn validate(up: &Upscale) -> Result<(), &'static str> {
+  crates\victory-gpu\src\streamline.rs:1157:    for (i, &(resource, state)) in up.resources.iter().enumerate() {
+  crates\victory-gpu\src\streamline.rs:1158:        if resource.is_null() || i == 5 {
+  crates\victory-gpu\src\streamline.rs:1159:            continue;
+  crates\victory-gpu\src\streamline.rs:1160:        }
+  crates\victory-gpu\src\streamline.rs:1161:        if !crate::resource::is_resource(resource) {
+  crates\victory-gpu\src\streamline.rs:1162:            return Err("a texture of the upscaling is no resource of ours")
+;
+  crates\victory-gpu\src\streamline.rs:1163:        }
+  crates\victory-gpu\src\streamline.rs:1177:}
+  crates\victory-gpu\src\streamline.rs:1178:
+  crates\victory-gpu\src\streamline.rs:1179:/// Frame generation: what the present after this list's submission tags,
+  crates\victory-gpu\src\streamline.rs:1180:/// noted on the host list ([`submitted`] then makes it the latest).
+> crates\victory-gpu\src\streamline.rs:1181:fn note(host: &crate::host::HostList, up: &Upscale, id: u64) {
+  crates\victory-gpu\src\streamline.rs:1182:    let (Some(depth), Some(motion)) =
+  crates\victory-gpu\src\streamline.rs:1183:        (crate::resource::host_copy(up.resources[DEPTH].0), crate::resource
+::host_copy(up.resources[MOTION].0))
+  crates\victory-gpu\src\streamline.rs:1184:    else {
+  crates\victory-gpu\src\streamline.rs:1185:        return;
+  crates\victory-gpu\src\streamline.rs:1186:    };
+  crates\victory-gpu\src\streamline.rs:1187:    let mut pending = pending();
+  crates\victory-gpu\src\streamline.rs:1188:    pending.retain(|n| id.saturating_sub(n.id) < 16);
+  crates\victory-gpu\src\streamline.rs:1189:    pending.push(Noted { id, depth: Source::Host(depth), motion: Source::Ho
+st(motion), camera: up.camera, frame_ms: up.frame_ms });
+  crates\victory-gpu\src\streamline.rs:1190:    drop(pending);
+> crates\victory-gpu\src\streamline.rs:1191:    host.mark_upscale(id);
+  crates\victory-gpu\src\streamline.rs:1192:}
+  crates\victory-gpu\src\streamline.rs:1193:
+  crates\victory-gpu\src\streamline.rs:1194:/// The inputs of an upscaling for frame generation.
+  crates\victory-gpu\src\streamline.rs:1195:struct Noted {
+  crates\victory-gpu\src\streamline.rs:1196:    id: u64,
+  crates\victory-gpu\src\streamline.rs:1197:    depth: Source,
+  crates\victory-gpu\src\streamline.rs:1198:    motion: Source,
+  crates\victory-gpu\src\streamline.rs:1274:}
+  crates\victory-gpu\src\streamline.rs:1275:
+  crates\victory-gpu\src\streamline.rs:1276:/// DLSS in place of the title's upscaling, recorded into `host` (where the
+  crates\victory-gpu\src\streamline.rs:1277:/// title's list is now). Whether it recorded anything.
+> crates\victory-gpu\src\streamline.rs:1278:fn evaluate(host: &crate::host::HostList, up: &Upscale, id: u64) -> bool {
+  crates\victory-gpu\src\streamline.rs:1279:    let Some(plan) = PLAN.get() else { return false };
+  crates\victory-gpu\src\streamline.rs:1280:    let camera = up.camera;
+  crates\victory-gpu\src\streamline.rs:1281:    let fail = |why: &str| {
+  crates\victory-gpu\src\streamline.rs:1282:        FAILED.fetch_add(1, Relaxed);
+  crates\victory-gpu\src\streamline.rs:1283:        tracing::warn!(id, "DLSS: the upscaling was not recorded: {why} (th
+e output keeps what it had)");
+  crates\victory-gpu\src\streamline.rs:1284:        false
+  crates\victory-gpu\src\streamline.rs:1285:    };
+  crates\victory-gpu\src\streamline.rs:1381:    // Streamline with the upscaling.)
+  crates\victory-gpu\src\streamline.rs:1382:    let began = plan.framegen.then(std::time::Instant::now);
+  crates\victory-gpu\src\streamline.rs:1383:    let mut calls = calls();
+  crates\victory-gpu\src\streamline.rs:1384:    if let Some(began) = began {
+> crates\victory-gpu\src\streamline.rs:1385:        spent(T_UPSCALE_LOCK, began);
+  crates\victory-gpu\src\streamline.rs:1386:    }
+  crates\victory-gpu\src\streamline.rs:1387:    let output = camera.output;
+  crates\victory-gpu\src\streamline.rs:1388:    let optimal = |calls: &mut Calls, mode: u32| -> Option<[u32; 2]> {
+  crates\victory-gpu\src\streamline.rs:1389:        if let Some(&(_, _, size)) = calls.optimal.iter().find(|(o, m, _)|
+*o == output && *m == mode) {
+  crates\victory-gpu\src\streamline.rs:1390:            return size;
+  crates\victory-gpu\src\streamline.rs:1391:        }
+  crates\victory-gpu\src\streamline.rs:1392:        let options = abi::DlssOptions::new(mode, output, plan.asked.preset
+);
+  crates\victory-gpu\src\streamline.rs:1446:    if code != 0 {
+  crates\victory-gpu\src\streamline.rs:1447:        return Err(format!("slEvaluateFeature: {} ({code})", abi::result_na
+me(code)));
+  crates\victory-gpu\src\streamline.rs:1448:    }
+  crates\victory-gpu\src\streamline.rs:1449:    if let Some(began) = began {
+> crates\victory-gpu\src\streamline.rs:1450:        spent(T_UPSCALE, began);
+  crates\victory-gpu\src\streamline.rs:1451:    }
+  crates\victory-gpu\src\streamline.rs:1452:    Ok(Recorded { mode, optimal: optimal_of_mode(mode), changed, jitter: co
+nstants.jitter_offset, mvec_scale: constants.mvec_scale })
+  crates\victory-gpu\src\streamline.rs:1453:}
+  crates\victory-gpu\src\streamline.rs:1454:
+> crates\victory-gpu\src\streamline.rs:1455:/// The title's FidelityFX upscaler `context` is destroyed: what DLSS made
+  crates\victory-gpu\src\streamline.rs:1456:/// for it goes once submitted work has run.
+> crates\victory-gpu\src\streamline.rs:1457:pub fn upscaler_destroyed(context: usize) {
+  crates\victory-gpu\src\streamline.rs:1458:    let (Some(sl), true) = (SL.get(), DLSS_READY.load(Acquire)) else { retu
+rn };
+  crates\victory-gpu\src\streamline.rs:1459:    let _ = context;
+  crates\victory-gpu\src\streamline.rs:1460:    crate::external::finish_submitted();
+  crates\victory-gpu\src\streamline.rs:1461:    let viewport = abi::ViewportHandle::new(VIEWPORT_DLSS);
+  crates\victory-gpu\src\streamline.rs:1462:    let mut calls = calls();
+  crates\victory-gpu\src\streamline.rs:1463:    // SAFETY: our viewport; nothing that names it is in flight.
+  crates\victory-gpu\src\streamline.rs:1464:    let code = unsafe { (sl.free_resources)(abi::FEATURE_DLSS, &viewport) }
+;
+  crates\victory-gpu\src\streamline.rs:1465:    calls.last = None;
+> crates\victory-gpu\src\streamline.rs:1466:    tracing::info!(code, result = abi::result_name(code), "DLSS: the title'
+s upscaler was destroyed; DLSS let go of its resources");
+  crates\victory-gpu\src\streamline.rs:1467:}
+  crates\victory-gpu\src\streamline.rs:1468:
+  crates\victory-gpu\src\streamline.rs:1469:/// The title's interface composite where the interface is no plane of the
+  crates\victory-gpu\src\streamline.rs:1470:/// present (Series X): one triangle that blends the interface target
+  crates\victory-gpu\src\streamline.rs:1471:/// (3840x2160, premultiplied) over the frame's colour, with these vertex a
+nd
+  crates\victory-gpu\src\streamline.rs:1472:/// pixel shaders, the frame's last draw into the texture it presents. Seen
+  crates\victory-gpu\src\streamline.rs:1473:/// in every frame listing of 2026-11-26 (stock 3840x2160 output: once a
+  crates\victory-gpu\src\streamline.rs:1904:const T_PRESENT: usize = 2;
+  crates\victory-gpu\src\streamline.rs:1905:const T_PRESENT_LONGEST: usize = 3;
+  crates\victory-gpu\src\streamline.rs:1906:const T_AFTER: usize = 4;
+  crates\victory-gpu\src\streamline.rs:1907:const T_STATE: usize = 5;
+> crates\victory-gpu\src\streamline.rs:1908:const T_UPSCALE: usize = 6;
+> crates\victory-gpu\src\streamline.rs:1909:const T_UPSCALE_LOCK: usize = 7;
+  crates\victory-gpu\src\streamline.rs:1910:const T_COPY: usize = 8;
+  crates\victory-gpu\src\streamline.rs:1911:
+  crates\victory-gpu\src\streamline.rs:1912:fn spent(slot: usize, since: std::time::Instant) {
+  crates\victory-gpu\src\streamline.rs:1913:    TIMES[slot].fetch_add(since.elapsed().as_micros() as u64, Relaxed);
+  crates\victory-gpu\src\streamline.rs:1914:}
+  crates\victory-gpu\src\streamline.rs:1915:
+  crates\victory-gpu\src\streamline.rs:1916:/// When the present call of a frame [`present_begins`] began begins: `None
+`
+  crates\victory-gpu\src\streamline.rs:2045:        FG_PER.store(1, Relaxed);
+  crates\victory-gpu\src\streamline.rs:2046:    }
+  crates\victory-gpu\src\streamline.rs:2047:}
+  crates\victory-gpu\src\streamline.rs:2048:
+> crates\victory-gpu\src\streamline.rs:2049:/// `victory upscaler-check`: Streamline, DLSS and DLSS Frame Generation on
+  crates\victory-gpu\src\streamline.rs:2050:/// this PC, without the title. Always: the library loads (signature,
+  crates\victory-gpu\src\streamline.rs:2051:/// `slInit`) and says what this GPU supports. With `device`: the host devi
+ce
+  crates\victory-gpu\src\streamline.rs:2052:/// is made and handed over (versions, the queue through the device proxy
+  crates\victory-gpu\src\streamline.rs:2053:/// for frame generation), DLSS's render sizes for `output` are listed, and
+  crates\victory-gpu\src\streamline.rs:2054:/// DLSS runs three times on stand-in textures of the sizes `mode` gives.
+  crates\victory-gpu\src\streamline.rs:2055:/// With `present` too: three seconds of presents in a window of ours, with
+  crates\victory-gpu\src\streamline.rs:2056:/// stand-in depth and motion vectors tagged, frame generation on. The line
+s
+  crates\victory-gpu\src\streamline.rs:2300:/// For the frame-rate line.
+  crates\victory-gpu\src\streamline.rs:2301:pub(crate) fn line(frames: f64) {
+  crates\victory-gpu\src\streamline.rs:2302:    if let Some((on, off, failed, hudless)) = fsr::line_counts() {
+  crates\victory-gpu\src\streamline.rs:2303:        tracing::info!(
+> crates\victory-gpu\src\streamline.rs:2304:            "FSR 3 frame generation: {on} presents with it on ({hudless} wi
+th the colour without the interface), {off} off, {failed} prepare dispatches failed"
+  crates\victory-gpu\src\streamline.rs:2305:        );
+  crates\victory-gpu\src\streamline.rs:2306:    }
+  crates\victory-gpu\src\streamline.rs:2307:    let Some(plan) = PLAN.get() else { return };
+  crates\victory-gpu\src\streamline.rs:2308:    let [done, failed, forwarded, on, off, shown] =
+  crates\victory-gpu\src\streamline.rs:2309:        [&EVALUATED, &FAILED, &FORWARDED, &FG_ON, &FG_OFF, &FG_SHOWN].map(|
+c| c.swap(0, Relaxed));
+  crates\victory-gpu\src\streamline.rs:2310:    if plan.dlss || forwarded > 0 {
+  crates\victory-gpu\src\streamline.rs:2311:        tracing::info!(
+  crates\victory-gpu\src\streamline.rs:2333:                t[T_PRESENT_LONGEST] as f64 / 1000.0,
+  crates\victory-gpu\src\streamline.rs:2334:                ms(T_AFTER),
+  crates\victory-gpu\src\streamline.rs:2335:                ms(T_MARKERS),
+  crates\victory-gpu\src\streamline.rs:2336:                ms(T_STATE),
+> crates\victory-gpu\src\streamline.rs:2337:                ms(T_UPSCALE),
+> crates\victory-gpu\src\streamline.rs:2338:                ms(T_UPSCALE_LOCK),
+  crates\victory-gpu\src\streamline.rs:2339:                ms(T_COPY)
+  crates\victory-gpu\src\streamline.rs:2340:            );
+  crates\victory-gpu\src\streamline.rs:2341:        }
+  crates\victory-gpu\src\streamline.rs:2342:        // Every tenth line (about ten seconds): the colour without the
+  crates\victory-gpu\src\streamline.rs:2343:        // interface, where the title draws the interface into the frame.
+  crates\victory-gpu\src\streamline.rs:2344:        static LINES: AtomicU32 = AtomicU32::new(0);
+  crates\victory-gpu\src\streamline.rs:2345:        if hudless_wanted() && LINES.fetch_add(1, Relaxed) % 10 == 9 {
+
+========== C:\Users\yigit\AppData\Local\AmericasLauncher\sources\nvidia\crates\victory-gpu\src\streamline\fsr.rs ==========
+  crates\victory-gpu\src\streamline\fsr.rs:1://! AMD FSR 3 frame generation (the FidelityFX API's frame generation and
+its
+  crates\victory-gpu\src\streamline\fsr.rs:2://! frame interpolation swap chain), for cards DLSS Frame Generation does
+not
+  crates\victory-gpu\src\streamline\fsr.rs:3://! run on. Off by default; loaded at run time from a folder of the user's
+.
+  crates\victory-gpu\src\streamline\fsr.rs:4://!
+> crates\victory-gpu\src\streamline\fsr.rs:5://! - `VICTORY_FSR_FRAMEGEN=1`: our swap chain is FidelityFX's frame
+  crates\victory-gpu\src\streamline\fsr.rs:6://!   interpolation swap chain, and every present is told the depth and mo
+tion
+  crates\victory-gpu\src\streamline\fsr.rs:7://!   vectors of the last upscaling submitted before it (the same inputs D
+LSS
+  crates\victory-gpu\src\streamline\fsr.rs:8://!   Frame Generation is given), so that one frame is generated between e
+ach
+  crates\victory-gpu\src\streamline\fsr.rs:9://!   two the title renders. With `VICTORY_FRAMEGEN=1` as well, DLSS Frame
+  crates\victory-gpu\src\streamline\fsr.rs:10://!   Generation is used where it runs, this where it does not; never bot
+h.
+  crates\victory-gpu\src\streamline\fsr.rs:11://! - `VICTORY_FIDELITYFX_DIR`: the folder of `amd_fidelityfx_loader_dx12
+.dll`
+> crates\victory-gpu\src\streamline\fsr.rs:12://!   and `amd_fidelityfx_framegeneration_dx12.dll` (AMD's signed DLLs of
+ the
+  crates\victory-gpu\src\streamline\fsr.rs:13://!   FidelityFX SDK's `bin`; default: a `fidelityfx` folder beside our e
+xe).
+  crates\victory-gpu\src\streamline\fsr.rs:14://!
+  crates\victory-gpu\src\streamline\fsr.rs:15://! Anything missing (the folder, a signature, the swap chain) leaves our
+ plain
+  crates\victory-gpu\src\streamline\fsr.rs:16://! present as it was, with a warning in the log. Like DLSS Frame Generat
+ion,
+  crates\victory-gpu\src\streamline\fsr.rs:17://! it needs the line of submissions (`VICTORY_THIN=1` or
+  crates\victory-gpu\src\streamline\fsr.rs:18://! `VICTORY_ASYNC_SUBMIT=1`), and the title's upscaling has to run (its
+own
+  crates\victory-gpu\src\streamline\fsr.rs:19://! FidelityFX at the Series S sizes, or DLSS).
+  crates\victory-gpu\src\streamline\fsr.rs:31:
+  crates\victory-gpu\src\streamline\fsr.rs:32:use super::{Library, plan};
+  crates\victory-gpu\src\streamline\fsr.rs:33:
+  crates\victory-gpu\src\streamline\fsr.rs:34:const LOADER: &str = "amd_fidelityfx_loader_dx12.dll";
+> crates\victory-gpu\src\streamline\fsr.rs:35:const FRAMEGEN: &str = "amd_fidelityfx_framegeneration_dx12.dll";
+  crates\victory-gpu\src\streamline\fsr.rs:36:
+> crates\victory-gpu\src\streamline\fsr.rs:37:// Structure types (ffx_api.h, ffx_framegeneration.h, ffx_api_dx12.h,
+> crates\victory-gpu\src\streamline\fsr.rs:38:// ffx_api_framegeneration_dx12.h of FidelityFX SDK 2.x).
+  crates\victory-gpu\src\streamline\fsr.rs:39:const CREATE_BACKEND_DX12: u64 = 0x0000_0002;
+  crates\victory-gpu\src\streamline\fsr.rs:40:const CREATE_FRAMEGENERATION: u64 = 0x0002_0001;
+  crates\victory-gpu\src\streamline\fsr.rs:41:const CONFIGURE_FRAMEGENERATION: u64 = 0x0002_0002;
+  crates\victory-gpu\src\streamline\fsr.rs:42:const DISPATCH_PREPARE_V2: u64 = 0x0002_000c;
+  crates\victory-gpu\src\streamline\fsr.rs:43:const CREATE_FRAMEGENERATION_VERSION: u64 = 0x0002_000e;
+> crates\victory-gpu\src\streamline\fsr.rs:44:/// `ffxCreateContextDescFrameGenerationHudless` (a header and one format
+, laid
+  crates\victory-gpu\src\streamline\fsr.rs:45:/// out as [`Version`]).
+  crates\victory-gpu\src\streamline\fsr.rs:46:const CREATE_FRAMEGENERATION_HUDLESS: u64 = 0x0002_0009;
+  crates\victory-gpu\src\streamline\fsr.rs:47:const CREATE_SWAPCHAIN_FOR_HWND_DX12: u64 = 0x0003_0006;
+  crates\victory-gpu\src\streamline\fsr.rs:48:const CREATE_SWAPCHAIN_VERSION_DX12: u64 = 0x0003_000b;
+  crates\victory-gpu\src\streamline\fsr.rs:49:const DISPATCH_WAIT_FOR_PRESENTS_DX12: u64 = 0x0003_0007;
+  crates\victory-gpu\src\streamline\fsr.rs:50:/// The versions our structures are those of.
+  crates\victory-gpu\src\streamline\fsr.rs:51:const FRAMEGENERATION_VERSION: u32 = (4 << 22) | 2;
+  crates\victory-gpu\src\streamline\fsr.rs:56:const FG_MV_JITTER_CANCELLATION: u32 = 1 << 2;
+  crates\victory-gpu\src\streamline\fsr.rs:57:const FG_DEPTH_INVERTED: u32 = 1 << 3;
+  crates\victory-gpu\src\streamline\fsr.rs:58:const FG_DEPTH_INFINITE: u32 = 1 << 4;
+  crates\victory-gpu\src\streamline\fsr.rs:59:const FG_HIGH_DYNAMIC_RANGE: u32 = 1 << 5;
+> crates\victory-gpu\src\streamline\fsr.rs:60:/// Dispatch flag: draws the tear and pacing lines (`VICTORY_FSR_FRAMEGEN
+_DEBUG=1`).
+  crates\victory-gpu\src\streamline\fsr.rs:61:const FG_DRAW_DEBUG_TEAR_LINES: u32 = 1 << 0;
+  crates\victory-gpu\src\streamline\fsr.rs:62:const FG_DRAW_DEBUG_PACING_LINES: u32 = 1 << 4;
+  crates\victory-gpu\src\streamline\fsr.rs:63:
+  crates\victory-gpu\src\streamline\fsr.rs:64:// Resource states and types.
+  crates\victory-gpu\src\streamline\fsr.rs:65:const STATE_COMMON: u32 = 1 << 0;
+  crates\victory-gpu\src\streamline\fsr.rs:66:const STATE_UNORDERED_ACCESS: u32 = 1 << 1;
+  crates\victory-gpu\src\streamline\fsr.rs:67:const STATE_COMPUTE_READ: u32 = 1 << 2;
+  crates\victory-gpu\src\streamline\fsr.rs:186:    version: u32,
+  crates\victory-gpu\src\streamline\fsr.rs:187:}
+  crates\victory-gpu\src\streamline\fsr.rs:188:
+  crates\victory-gpu\src\streamline\fsr.rs:189:#[repr(C)]
+> crates\victory-gpu\src\streamline\fsr.rs:190:struct CreateFrameGeneration {
+  crates\victory-gpu\src\streamline\fsr.rs:191:    header: Header,
+  crates\victory-gpu\src\streamline\fsr.rs:192:    flags: u32,
+  crates\victory-gpu\src\streamline\fsr.rs:193:    display_size: Dims,
+  crates\victory-gpu\src\streamline\fsr.rs:194:    max_render_size: Dims,
+  crates\victory-gpu\src\streamline\fsr.rs:195:    back_buffer_format: u32,
+  crates\victory-gpu\src\streamline\fsr.rs:196:}
+  crates\victory-gpu\src\streamline\fsr.rs:197:
+  crates\victory-gpu\src\streamline\fsr.rs:200:    header: Header,
+  crates\victory-gpu\src\streamline\fsr.rs:201:    device: *mut c_void,
+  crates\victory-gpu\src\streamline\fsr.rs:202:}
+  crates\victory-gpu\src\streamline\fsr.rs:203:
+> crates\victory-gpu\src\streamline\fsr.rs:204:type FrameGenerationCallback = unsafe extern "C" fn(params: *mut Header,
+ user: *mut c_void) -> u32;
+  crates\victory-gpu\src\streamline\fsr.rs:205:
+  crates\victory-gpu\src\streamline\fsr.rs:206:#[repr(C)]
+> crates\victory-gpu\src\streamline\fsr.rs:207:struct ConfigureFrameGeneration {
+  crates\victory-gpu\src\streamline\fsr.rs:208:    header: Header,
+  crates\victory-gpu\src\streamline\fsr.rs:209:    swap_chain: *mut c_void,
+  crates\victory-gpu\src\streamline\fsr.rs:210:    present_callback: *const c_void,
+  crates\victory-gpu\src\streamline\fsr.rs:211:    present_callback_user: *mut c_void,
+> crates\victory-gpu\src\streamline\fsr.rs:212:    frame_generation_callback: Option<FrameGenerationCallback>,
+  crates\victory-gpu\src\streamline\fsr.rs:213:    frame_generation_callback_user: *mut c_void,
+  crates\victory-gpu\src\streamline\fsr.rs:214:    frame_generation_enabled: bool,
+  crates\victory-gpu\src\streamline\fsr.rs:215:    allow_async_workloads: bool,
+  crates\victory-gpu\src\streamline\fsr.rs:216:    hudless_color: Resource,
+  crates\victory-gpu\src\streamline\fsr.rs:217:    flags: u32,
+  crates\victory-gpu\src\streamline\fsr.rs:218:    only_present_generated: bool,
+  crates\victory-gpu\src\streamline\fsr.rs:219:    generation_rect: Rect,
+  crates\victory-gpu\src\streamline\fsr.rs:246:type Context = *mut c_void;
+  crates\victory-gpu\src\streamline\fsr.rs:247:type Create = unsafe extern "C" fn(context: *mut Context, desc: *mut Hea
+der, memory: *const c_void) -> u32;
+  crates\victory-gpu\src\streamline\fsr.rs:248:type Destroy = unsafe extern "C" fn(context: *mut Context, memory: *cons
+t c_void) -> u32;
+  crates\victory-gpu\src\streamline\fsr.rs:249:type Configure = unsafe extern "C" fn(context: *mut Context, desc: *cons
+t Header) -> u32;
+> crates\victory-gpu\src\streamline\fsr.rs:250:type Dispatch = unsafe extern "C" fn(context: *mut Context, desc: *const
+ Header) -> u32;
+  crates\victory-gpu\src\streamline\fsr.rs:251:
+  crates\victory-gpu\src\streamline\fsr.rs:252:/// The loader's exports.
+  crates\victory-gpu\src\streamline\fsr.rs:253:struct Ffx {
+  crates\victory-gpu\src\streamline\fsr.rs:254:    _framegen: Library,
+  crates\victory-gpu\src\streamline\fsr.rs:255:    _loader: Library,
+  crates\victory-gpu\src\streamline\fsr.rs:256:    create: Create,
+  crates\victory-gpu\src\streamline\fsr.rs:257:    destroy: Destroy,
+  crates\victory-gpu\src\streamline\fsr.rs:258:    configure: Configure,
+> crates\victory-gpu\src\streamline\fsr.rs:259:    dispatch: Dispatch,
+  crates\victory-gpu\src\streamline\fsr.rs:260:}
+  crates\victory-gpu\src\streamline\fsr.rs:261:
+  crates\victory-gpu\src\streamline\fsr.rs:262:static FFX: OnceLock<Ffx> = OnceLock::new();
+  crates\victory-gpu\src\streamline\fsr.rs:263:/// Our swap chain is FidelityFX's frame interpolation swap chain.
+  crates\victory-gpu\src\streamline\fsr.rs:264:static SWAP_CHAIN: AtomicBool = AtomicBool::new(false);
+  crates\victory-gpu\src\streamline\fsr.rs:265:/// Frame generation ran on the last present.
+  crates\victory-gpu\src\streamline\fsr.rs:266:static ON: AtomicBool = AtomicBool::new(false);
+  crates\victory-gpu\src\streamline\fsr.rs:267:// Since the last frame-rate line: presents with frame generation on, of
+f,
+> crates\victory-gpu\src\streamline\fsr.rs:268:// and prepare dispatches that failed.
+  crates\victory-gpu\src\streamline\fsr.rs:269:static PRESENTS_ON: AtomicU64 = AtomicU64::new(0);
+  crates\victory-gpu\src\streamline\fsr.rs:270:static PRESENTS_OFF: AtomicU64 = AtomicU64::new(0);
+  crates\victory-gpu\src\streamline\fsr.rs:271:static FAILED: AtomicU64 = AtomicU64::new(0);
+  crates\victory-gpu\src\streamline\fsr.rs:272:/// Presents with frame generation on given the colour without the inter
+face.
+  crates\victory-gpu\src\streamline\fsr.rs:273:static HUDLESS_GIVEN: AtomicU64 = AtomicU64::new(0);
+  crates\victory-gpu\src\streamline\fsr.rs:274:
+  crates\victory-gpu\src\streamline\fsr.rs:275:/// What is kept from present to present: the contexts (boxed, for their
+  crates\victory-gpu\src\streamline\fsr.rs:297:fn live() -> std::sync::MutexGuard<'static, Option<Live>> {
+  crates\victory-gpu\src\streamline\fsr.rs:298:    LIVE.lock().unwrap_or_else(|e| e.into_inner())
+  crates\victory-gpu\src\streamline\fsr.rs:299:}
+  crates\victory-gpu\src\streamline\fsr.rs:300:
+> crates\victory-gpu\src\streamline\fsr.rs:301:/// `VICTORY_FSR_FRAMEGEN=1`.
+> crates\victory-gpu\src\streamline\fsr.rs:302:pub(crate) fn asked_from_env() -> bool {
+> crates\victory-gpu\src\streamline\fsr.rs:303:    std::env::var("VICTORY_FSR_FRAMEGEN").is_ok_and(|v| v.trim() == "1")
+  crates\victory-gpu\src\streamline\fsr.rs:304:}
+  crates\victory-gpu\src\streamline\fsr.rs:305:
+  crates\victory-gpu\src\streamline\fsr.rs:306:/// `VICTORY_FIDELITYFX_DIR`, or a `fidelityfx` folder beside our exe.
+  crates\victory-gpu\src\streamline\fsr.rs:307:pub(crate) fn dir_from_env() -> PathBuf {
+  crates\victory-gpu\src\streamline\fsr.rs:308:    match std::env::var_os("VICTORY_FIDELITYFX_DIR").filter(|v| !v.is_em
+pty()) {
+  crates\victory-gpu\src\streamline\fsr.rs:309:        Some(dir) => PathBuf::from(dir),
+  crates\victory-gpu\src\streamline\fsr.rs:310:        None => std::env::current_exe()
+  crates\victory-gpu\src\streamline\fsr.rs:314:    }
+  crates\victory-gpu\src\streamline\fsr.rs:315:}
+  crates\victory-gpu\src\streamline\fsr.rs:316:
+  crates\victory-gpu\src\streamline\fsr.rs:317:/// Loads AMD's DLLs from `dir` (signatures checked first); whether they
+ are in.
+> crates\victory-gpu\src\streamline\fsr.rs:318:pub(crate) fn init(dir: &Path) -> bool {
+  crates\victory-gpu\src\streamline\fsr.rs:319:    match load(dir) {
+  crates\victory-gpu\src\streamline\fsr.rs:320:        Ok(ffx) => {
+  crates\victory-gpu\src\streamline\fsr.rs:321:            let _ = FFX.set(ffx);
+  crates\victory-gpu\src\streamline\fsr.rs:322:            tracing::info!(folder = %dir.display(), "FSR 3 frame generat
+ion: AMD's FidelityFX DLLs loaded (signatures valid)");
+  crates\victory-gpu\src\streamline\fsr.rs:323:            true
+  crates\victory-gpu\src\streamline\fsr.rs:324:        }
+  crates\victory-gpu\src\streamline\fsr.rs:325:        Err(why) => {
+  crates\victory-gpu\src\streamline\fsr.rs:366:            unsafe { std::mem::transmute::<*const c_void, $t>(find($name
+)?) }
+  crates\victory-gpu\src\streamline\fsr.rs:367:        };
+  crates\victory-gpu\src\streamline\fsr.rs:368:    }
+  crates\victory-gpu\src\streamline\fsr.rs:369:    Ok(Ffx {
+> crates\victory-gpu\src\streamline\fsr.rs:370:        create: get!(c"ffxCreateContext", Create),
+> crates\victory-gpu\src\streamline\fsr.rs:371:        destroy: get!(c"ffxDestroyContext", Destroy),
+  crates\victory-gpu\src\streamline\fsr.rs:372:        configure: get!(c"ffxConfigure", Configure),
+> crates\victory-gpu\src\streamline\fsr.rs:373:        dispatch: get!(c"ffxDispatch", Dispatch),
+  crates\victory-gpu\src\streamline\fsr.rs:374:        _loader: loader,
+  crates\victory-gpu\src\streamline\fsr.rs:375:        _framegen: framegen,
+  crates\victory-gpu\src\streamline\fsr.rs:376:    })
+  crates\victory-gpu\src\streamline\fsr.rs:377:}
+  crates\victory-gpu\src\streamline\fsr.rs:378:
+  crates\victory-gpu\src\streamline\fsr.rs:379:/// Whether the title's upscalings are to be noted for us: the DLLs are
+in and
+  crates\victory-gpu\src\streamline\fsr.rs:380:/// DLSS Frame Generation does not have the presents.
+  crates\victory-gpu\src\streamline\fsr.rs:421:    };
+  crates\victory-gpu\src\streamline\fsr.rs:422:    create.header.next = (&raw mut version).cast();
+  crates\victory-gpu\src\streamline\fsr.rs:423:    let mut context: Box<Context> = Box::new(std::ptr::null_mut());
+  crates\victory-gpu\src\streamline\fsr.rs:424:    // SAFETY: filled descriptions that live through the call.
+> crates\victory-gpu\src\streamline\fsr.rs:425:    let code = unsafe { (ffx.create)(&mut *context, (&raw mut create).ca
+st(), std::ptr::null()) };
+  crates\victory-gpu\src\streamline\fsr.rs:426:    if code != OK || made.is_null() {
+  crates\victory-gpu\src\streamline\fsr.rs:427:        tracing::warn!(code, "FSR 3 frame generation: FidelityFX did not
+ make the swap chain; made as before, frame generation off");
+  crates\victory-gpu\src\streamline\fsr.rs:428:        return None;
+  crates\victory-gpu\src\streamline\fsr.rs:429:    }
+  crates\victory-gpu\src\streamline\fsr.rs:430:    // SAFETY: the swap chain FidelityFX made, with the reference it gav
+e us.
+  crates\victory-gpu\src\streamline\fsr.rs:431:    let swap_chain = unsafe { IDXGISwapChain4::from_raw(made) };
+  crates\victory-gpu\src\streamline\fsr.rs:432:    let swap_chain = match swap_chain.cast::<IDXGISwapChain3>() {
+  crates\victory-gpu\src\streamline\fsr.rs:468:/// it and its presents in flight are waited for first. Whether there wa
+s one.
+  crates\victory-gpu\src\streamline\fsr.rs:469:fn retire(ffx: &Ffx, live: &mut Live) -> bool {
+  crates\victory-gpu\src\streamline\fsr.rs:470:    let Some((mut context, ..)) = live.framegen.take() else { return fal
+se };
+  crates\victory-gpu\src\streamline\fsr.rs:471:    live.frame_id += 1;
+> crates\victory-gpu\src\streamline\fsr.rs:472:    let mut off = ConfigureFrameGeneration {
+  crates\victory-gpu\src\streamline\fsr.rs:473:        header: Header::new(CONFIGURE_FRAMEGENERATION),
+  crates\victory-gpu\src\streamline\fsr.rs:474:        swap_chain: live.swap_chain,
+  crates\victory-gpu\src\streamline\fsr.rs:475:        present_callback: std::ptr::null(),
+  crates\victory-gpu\src\streamline\fsr.rs:476:        present_callback_user: std::ptr::null_mut(),
+  crates\victory-gpu\src\streamline\fsr.rs:477:        frame_generation_callback: None,
+  crates\victory-gpu\src\streamline\fsr.rs:478:        frame_generation_callback_user: std::ptr::null_mut(),
+  crates\victory-gpu\src\streamline\fsr.rs:479:        frame_generation_enabled: false,
+  crates\victory-gpu\src\streamline\fsr.rs:487:    let mut wait = Header::new(DISPATCH_WAIT_FOR_PRESENTS_DX12);
+  crates\victory-gpu\src\streamline\fsr.rs:488:    // SAFETY: our contexts and filled descriptions; nothing of ours use
+s the
+  crates\victory-gpu\src\streamline\fsr.rs:489:    // frame generation context after this.
+  crates\victory-gpu\src\streamline\fsr.rs:490:    unsafe {
+> crates\victory-gpu\src\streamline\fsr.rs:491:        (ffx.configure)(&mut *context, (&raw mut off).cast());
+> crates\victory-gpu\src\streamline\fsr.rs:492:        (ffx.dispatch)(&mut *live.swap_chain_context, &raw mut wait);
+> crates\victory-gpu\src\streamline\fsr.rs:493:        (ffx.destroy)(&mut *context, std::ptr::null());
+  crates\victory-gpu\src\streamline\fsr.rs:494:    }
+  crates\victory-gpu\src\streamline\fsr.rs:495:    live.refused = None;
+  crates\victory-gpu\src\streamline\fsr.rs:496:    ON.store(false, Relaxed);
+  crates\victory-gpu\src\streamline\fsr.rs:497:    true
+  crates\victory-gpu\src\streamline\fsr.rs:498:}
+  crates\victory-gpu\src\streamline\fsr.rs:499:
+  crates\victory-gpu\src\streamline\fsr.rs:500:unsafe extern "C" fn generate(params: *mut Header, user: *mut c_void) ->
+ u32 {
+  crates\victory-gpu\src\streamline\fsr.rs:501:    let Some(ffx) = FFX.get() else { return 1 };
+  crates\victory-gpu\src\streamline\fsr.rs:502:    // SAFETY: `user` is the boxed frame generation context the configur
+ation
+> crates\victory-gpu\src\streamline\fsr.rs:503:    // named; `params` the swap chain's dispatch description.
+> crates\victory-gpu\src\streamline\fsr.rs:504:    unsafe { (ffx.dispatch)(user.cast(), params) }
+  crates\victory-gpu\src\streamline\fsr.rs:505:}
+  crates\victory-gpu\src\streamline\fsr.rs:506:
+  crates\victory-gpu\src\streamline\fsr.rs:507:/// Into `list` (the last list before our Present, on the same queue): w
+ith a
+> crates\victory-gpu\src\streamline\fsr.rs:508:/// fresh upscaling, the frame's prepare dispatch from its depth and mot
+ion
+  crates\victory-gpu\src\streamline\fsr.rs:509:/// vectors, and the frame's configuration (frame generation on or off),
+ for
+  crates\victory-gpu\src\streamline\fsr.rs:510:/// the back buffer of `size` and `format`.
+  crates\victory-gpu\src\streamline\fsr.rs:511:///
+  crates\victory-gpu\src\streamline\fsr.rs:512:/// `base` is the texture presented and its state; `two_planes`: the int
+erface
+  crates\victory-gpu\src\streamline\fsr.rs:513:/// is a plane of its own composed over it (Series S), so `base` is the
+colour
+  crates\victory-gpu\src\streamline\fsr.rs:514:/// without the interface. Otherwise (Series X) that is the copy taken i
+n front
+  crates\victory-gpu\src\streamline\fsr.rs:515:/// of the title's interface composite. FidelityFX tells the interface (
+and our
+  crates\victory-gpu\src\streamline\fsr.rs:616:            jitter_offset: Floats { x: camera.jitter[0], y: camera.jitte
+r[1] },
+  crates\victory-gpu\src\streamline\fsr.rs:617:            motion_vector_scale: Floats { x: camera.motion_scale[0], y:
+camera.motion_scale[1] },
+  crates\victory-gpu\src\streamline\fsr.rs:618:            frame_time_delta: inputs.frame_ms,
+  crates\victory-gpu\src\streamline\fsr.rs:619:            reset: camera.reset,
+> crates\victory-gpu\src\streamline\fsr.rs:620:            // As the title gives them to its upscaler (FidelityFX's ter
+ms).
+  crates\victory-gpu\src\streamline\fsr.rs:621:            camera_near: camera.near,
+  crates\victory-gpu\src\streamline\fsr.rs:622:            camera_far: camera.far,
+  crates\victory-gpu\src\streamline\fsr.rs:623:            camera_fov_angle_vertical: camera.fov_y,
+  crates\victory-gpu\src\streamline\fsr.rs:624:            view_space_to_meters_factor: 1.0,
+  crates\victory-gpu\src\streamline\fsr.rs:625:            depth,
+  crates\victory-gpu\src\streamline\fsr.rs:626:            motion_vectors: motion,
+  crates\victory-gpu\src\streamline\fsr.rs:627:            camera_position: [0.0; 3],
+  crates\victory-gpu\src\streamline\fsr.rs:630:            camera_forward: [0.0, 0.0, 1.0],
+  crates\victory-gpu\src\streamline\fsr.rs:631:        };
+  crates\victory-gpu\src\streamline\fsr.rs:632:        // SAFETY: our context and a filled description of live textures
+ in
+  crates\victory-gpu\src\streamline\fsr.rs:633:        // the states they are in when `list` runs.
+> crates\victory-gpu\src\streamline\fsr.rs:634:        let code = unsafe { (ffx.dispatch)(&mut **context, (&raw mut pre
+pare).cast()) };
+  crates\victory-gpu\src\streamline\fsr.rs:635:        if code == OK {
+  crates\victory-gpu\src\streamline\fsr.rs:636:            prepared = true;
+  crates\victory-gpu\src\streamline\fsr.rs:637:            once!(
+  crates\victory-gpu\src\streamline\fsr.rs:638:                info,
+  crates\victory-gpu\src\streamline\fsr.rs:639:                render = ?camera.render,
+  crates\victory-gpu\src\streamline\fsr.rs:640:                output = ?camera.output,
+  crates\victory-gpu\src\streamline\fsr.rs:641:                back_buffer = ?size,
+  crates\victory-gpu\src\streamline\fsr.rs:650:                "FSR 3 frame generation: first frame prepared from depth
+ and motion vectors"
+  crates\victory-gpu\src\streamline\fsr.rs:651:            );
+  crates\victory-gpu\src\streamline\fsr.rs:652:        } else {
+  crates\victory-gpu\src\streamline\fsr.rs:653:            FAILED.fetch_add(1, Relaxed);
+> crates\victory-gpu\src\streamline\fsr.rs:654:            once!(warn, code, "FSR 3 frame generation: the prepare dispa
+tch failed");
+  crates\victory-gpu\src\streamline\fsr.rs:655:        }
+  crates\victory-gpu\src\streamline\fsr.rs:656:    }
+  crates\victory-gpu\src\streamline\fsr.rs:657:    let on = prepared && wanted;
+> crates\victory-gpu\src\streamline\fsr.rs:658:    let mut configure = ConfigureFrameGeneration {
+  crates\victory-gpu\src\streamline\fsr.rs:659:        header: Header::new(CONFIGURE_FRAMEGENERATION),
+  crates\victory-gpu\src\streamline\fsr.rs:660:        swap_chain: swap_chain.as_raw(),
+  crates\victory-gpu\src\streamline\fsr.rs:661:        present_callback: std::ptr::null(),
+  crates\victory-gpu\src\streamline\fsr.rs:662:        present_callback_user: std::ptr::null_mut(),
+  crates\victory-gpu\src\streamline\fsr.rs:663:        frame_generation_callback: Some(generate),
+  crates\victory-gpu\src\streamline\fsr.rs:664:        frame_generation_callback_user: (&raw mut **context).cast(),
+  crates\victory-gpu\src\streamline\fsr.rs:665:        frame_generation_enabled: on,
+  crates\victory-gpu\src\streamline\fsr.rs:673:        generation_rect: Rect { left: 0, top: 0, width: size[0] as i32,
+height: size[1] as i32 },
+  crates\victory-gpu\src\streamline\fsr.rs:674:        frame_id,
+  crates\victory-gpu\src\streamline\fsr.rs:675:    };
+  crates\victory-gpu\src\streamline\fsr.rs:676:    // SAFETY: our context and a filled description.
+> crates\victory-gpu\src\streamline\fsr.rs:677:    let code = unsafe { (ffx.configure)(&mut **context, (&raw mut config
+ure).cast()) };
+  crates\victory-gpu\src\streamline\fsr.rs:678:    if code != OK {
+  crates\victory-gpu\src\streamline\fsr.rs:679:        once!(warn, code, "FSR 3 frame generation: the configuration fai
+led");
+  crates\victory-gpu\src\streamline\fsr.rs:680:    }
+  crates\victory-gpu\src\streamline\fsr.rs:681:    let on = on && code == OK;
+  crates\victory-gpu\src\streamline\fsr.rs:682:    if ON.swap(on, Relaxed) != on {
+  crates\victory-gpu\src\streamline\fsr.rs:683:        tracing::info!(on, frame_id, "FSR 3 frame generation switched");
+  crates\victory-gpu\src\streamline\fsr.rs:684:    }
+  crates\victory-gpu\src\streamline\fsr.rs:710:    }
+  crates\victory-gpu\src\streamline\fsr.rs:711:    let first_after_version: *mut Header =
+  crates\victory-gpu\src\streamline\fsr.rs:712:        if hudless_format != DXGI_FORMAT_UNKNOWN && hudless_format != fo
+rmat { (&raw mut hudless).cast() } else { (&raw mut backend).cast() };
+  crates\victory-gpu\src\streamline\fsr.rs:713:    let mut version = Version { header: Header::new(CREATE_FRAMEGENERATI
+ON_VERSION), version: FRAMEGENERATION_VERSION };
+> crates\victory-gpu\src\streamline\fsr.rs:714:    let mut create = CreateFrameGeneration {
+  crates\victory-gpu\src\streamline\fsr.rs:715:        header: Header::new(CREATE_FRAMEGENERATION),
+  crates\victory-gpu\src\streamline\fsr.rs:716:        flags,
+  crates\victory-gpu\src\streamline\fsr.rs:717:        display_size: size.into(),
+  crates\victory-gpu\src\streamline\fsr.rs:718:        max_render_size: render.into(),
+  crates\victory-gpu\src\streamline\fsr.rs:719:        back_buffer_format: surface_format(format),
+  crates\victory-gpu\src\streamline\fsr.rs:720:    };
+  crates\victory-gpu\src\streamline\fsr.rs:721:    version.header.next = first_after_version;
+  crates\victory-gpu\src\streamline\fsr.rs:722:    create.header.next = (&raw mut version).cast();
+  crates\victory-gpu\src\streamline\fsr.rs:723:    let mut context: Box<Context> = Box::new(std::ptr::null_mut());
+  crates\victory-gpu\src\streamline\fsr.rs:724:    // SAFETY: filled descriptions that live through the call.
+> crates\victory-gpu\src\streamline\fsr.rs:725:    let code = unsafe { (ffx.create)(&mut *context, (&raw mut create).ca
+st(), std::ptr::null()) };
+  crates\victory-gpu\src\streamline\fsr.rs:726:    if code != OK || context.is_null() {
+  crates\victory-gpu\src\streamline\fsr.rs:727:        tracing::warn!(code, display = ?size, max_render = ?render, form
+at = format.0, "FSR 3 frame generation: its context was not made; presents stay plain");
+  crates\victory-gpu\src\streamline\fsr.rs:728:        return None;
+  crates\victory-gpu\src\streamline\fsr.rs:729:    }
+  crates\victory-gpu\src\streamline\fsr.rs:730:    Some(context)
+  crates\victory-gpu\src\streamline\fsr.rs:731:}
+  crates\victory-gpu\src\streamline\fsr.rs:732:
+> crates\victory-gpu\src\streamline\fsr.rs:733:/// The frame generation context's flags from the title's upscaler's (th
+e
+  crates\victory-gpu\src\streamline\fsr.rs:734:/// same meanings, other bits) and our back buffer.
+  crates\victory-gpu\src\streamline\fsr.rs:735:fn create_flags(camera: &plan::Camera, format: DXGI_FORMAT) -> u32 {
+  crates\victory-gpu\src\streamline\fsr.rs:736:    let mut flags = 0;
+  crates\victory-gpu\src\streamline\fsr.rs:737:    if camera.flags & plan::FFX_DISPLAY_RESOLUTION_MOTION_VECTORS != 0 {
+  crates\victory-gpu\src\streamline\fsr.rs:738:        flags |= FG_DISPLAY_RESOLUTION_MV;
+  crates\victory-gpu\src\streamline\fsr.rs:739:    }
+  crates\victory-gpu\src\streamline\fsr.rs:740:    if camera.flags & plan::FFX_MOTION_VECTORS_JITTER_CANCELLATION != 0
+{
+  crates\victory-gpu\src\streamline\fsr.rs:745:    }
+  crates\victory-gpu\src\streamline\fsr.rs:746:    if camera.flags & plan::FFX_DEPTH_INFINITE != 0 {
+  crates\victory-gpu\src\streamline\fsr.rs:747:        flags |= FG_DEPTH_INFINITE;
+  crates\victory-gpu\src\streamline\fsr.rs:748:    }
+> crates\victory-gpu\src\streamline\fsr.rs:749:    // (The title's upscaler takes the scene before its tone mapping; wh
+at we
+  crates\victory-gpu\src\streamline\fsr.rs:750:    // present is after it: high dynamic range only for a float back buf
+fer.)
+  crates\victory-gpu\src\streamline\fsr.rs:751:    if format == DXGI_FORMAT_R16G16B16A16_FLOAT {
+  crates\victory-gpu\src\streamline\fsr.rs:752:        flags |= FG_HIGH_DYNAMIC_RANGE;
+  crates\victory-gpu\src\streamline\fsr.rs:753:    }
+  crates\victory-gpu\src\streamline\fsr.rs:754:    flags
+  crates\victory-gpu\src\streamline\fsr.rs:755:}
+  crates\victory-gpu\src\streamline\fsr.rs:756:
+> crates\victory-gpu\src\streamline\fsr.rs:757:/// `VICTORY_FSR_FRAMEGEN_DEBUG=1`: tear and pacing lines drawn.
+  crates\victory-gpu\src\streamline\fsr.rs:758:fn debug_flags() -> u32 {
+  crates\victory-gpu\src\streamline\fsr.rs:759:    static FLAGS: OnceLock<u32> = OnceLock::new();
+  crates\victory-gpu\src\streamline\fsr.rs:760:    *FLAGS.get_or_init(|| {
+> crates\victory-gpu\src\streamline\fsr.rs:761:        if std::env::var("VICTORY_FSR_FRAMEGEN_DEBUG").is_ok_and(|v| v.t
+rim() == "1") {
+  crates\victory-gpu\src\streamline\fsr.rs:762:            FG_DRAW_DEBUG_TEAR_LINES | FG_DRAW_DEBUG_PACING_LINES
+  crates\victory-gpu\src\streamline\fsr.rs:763:        } else {
+  crates\victory-gpu\src\streamline\fsr.rs:764:            0
+  crates\victory-gpu\src\streamline\fsr.rs:765:        }
+  crates\victory-gpu\src\streamline\fsr.rs:766:    })
+  crates\victory-gpu\src\streamline\fsr.rs:767:}
+  crates\victory-gpu\src\streamline\fsr.rs:768:
+  crates\victory-gpu\src\streamline\fsr.rs:840:    }
+  crates\victory-gpu\src\streamline\fsr.rs:841:}
+  crates\victory-gpu\src\streamline\fsr.rs:842:
+  crates\victory-gpu\src\streamline\fsr.rs:843:/// For the frame-rate line: presents with FSR 3 frame generation on and
+ off
+> crates\victory-gpu\src\streamline\fsr.rs:844:/// since the last one, and prepare dispatches that failed; `None` if it
+ is
+  crates\victory-gpu\src\streamline\fsr.rs:845:/// not in use.
+  crates\victory-gpu\src\streamline\fsr.rs:846:pub(crate) fn line_counts() -> Option<(u64, u64, u64, u64)> {
+  crates\victory-gpu\src\streamline\fsr.rs:847:    // (Every tenth frame-rate line: about every ten seconds.)
+  crates\victory-gpu\src\streamline\fsr.rs:848:    static LINES: std::sync::atomic::AtomicU32 = std::sync::atomic::Atom
+icU32::new(0);
+  crates\victory-gpu\src\streamline\fsr.rs:849:    let due = LINES.fetch_add(1, Relaxed) % 10 == 9;
+  crates\victory-gpu\src\streamline\fsr.rs:850:    (SWAP_CHAIN.load(Relaxed) && due).then(|| {
+  crates\victory-gpu\src\streamline\fsr.rs:851:        (PRESENTS_ON.swap(0, Relaxed), PRESENTS_OFF.swap(0, Relaxed), FA
+ILED.swap(0, Relaxed), HUDLESS_GIVEN.swap(0, Relaxed))
+  crates\victory-gpu\src\streamline\fsr.rs:861:        // x64 sizes of the C structures (FidelityFX SDK 2.x headers).
+  crates\victory-gpu\src\streamline\fsr.rs:862:        assert_eq!(size_of::<Header>(), 16);
+  crates\victory-gpu\src\streamline\fsr.rs:863:        assert_eq!(size_of::<ResourceDescription>(), 32);
+  crates\victory-gpu\src\streamline\fsr.rs:864:        assert_eq!(size_of::<Resource>(), 48);
+> crates\victory-gpu\src\streamline\fsr.rs:865:        assert_eq!(size_of::<CreateFrameGeneration>(), 40);
+  crates\victory-gpu\src\streamline\fsr.rs:866:        assert_eq!(size_of::<CreateSwapChainForHwnd>(), 64);
+> crates\victory-gpu\src\streamline\fsr.rs:867:        assert_eq!(std::mem::offset_of!(ConfigureFrameGeneration, hudles
+s_color), 64);
+> crates\victory-gpu\src\streamline\fsr.rs:868:        assert_eq!(std::mem::offset_of!(ConfigureFrameGeneration, genera
+tion_rect), 120);
+> crates\victory-gpu\src\streamline\fsr.rs:869:        assert_eq!(std::mem::offset_of!(ConfigureFrameGeneration, frame_
+id), 136);
+> crates\victory-gpu\src\streamline\fsr.rs:870:        assert_eq!(size_of::<ConfigureFrameGeneration>(), 144);
+  crates\victory-gpu\src\streamline\fsr.rs:871:        assert_eq!(std::mem::offset_of!(PrepareV2, command_list), 32);
+  crates\victory-gpu\src\streamline\fsr.rs:872:        assert_eq!(std::mem::offset_of!(PrepareV2, frame_time_delta), 64
+);
+  crates\victory-gpu\src\streamline\fsr.rs:873:        assert_eq!(std::mem::offset_of!(PrepareV2, camera_near), 72);
+  crates\victory-gpu\src\streamline\fsr.rs:874:        assert_eq!(std::mem::offset_of!(PrepareV2, depth), 88);
+  crates\victory-gpu\src\streamline\fsr.rs:875:        assert_eq!(std::mem::offset_of!(PrepareV2, camera_position), 184
+);
+  crates\victory-gpu\src\streamline\fsr.rs:876:        assert_eq!(size_of::<PrepareV2>(), 232);
+  crates\victory-gpu\src\streamline\fsr.rs:877:    }
+
+========== C:\Users\yigit\AppData\Local\AmericasLauncher\sources\nvidia\crates\victory-gpu\src\streamline\fsr4.rs ==========
+> crates\victory-gpu\src\streamline\fsr4.rs:1://! AMD FidelityFX SDK 4.1.2 upscaler API loader and context lifetime.
+  crates\victory-gpu\src\streamline\fsr4.rs:2://! The effect DLL is loaded before the API loader. Contexts use the shar
+ed
+  crates\victory-gpu\src\streamline\fsr4.rs:3://! host D3D12 device; their chained create descriptors stay alive until
+destroy.
+  crates\victory-gpu\src\streamline\fsr4.rs:4:
+  crates\victory-gpu\src\streamline\fsr4.rs:5:use std::collections::HashMap;
+  crates\victory-gpu\src\streamline\fsr4.rs:6:use std::ffi::{CStr, c_void};
+  crates\victory-gpu\src\streamline\fsr4.rs:7:use std::path::Path;
+  crates\victory-gpu\src\streamline\fsr4.rs:8:use std::sync::atomic::{AtomicU32, Ordering};
+  crates\victory-gpu\src\streamline\fsr4.rs:10:
+  crates\victory-gpu\src\streamline\fsr4.rs:11:use windows::Win32::Graphics::Direct3D12::ID3D12Device;
+  crates\victory-gpu\src\streamline\fsr4.rs:12:use windows::core::Interface;
+  crates\victory-gpu\src\streamline\fsr4.rs:13:
+> crates\victory-gpu\src\streamline\fsr4.rs:14:use super::{Library, Upscale, plan, COLOUR, DEPTH, MOTION, OUTPUT};
+  crates\victory-gpu\src\streamline\fsr4.rs:15:use super::fsr::Resource;
+  crates\victory-gpu\src\streamline\fsr4.rs:16:
+  crates\victory-gpu\src\streamline\fsr4.rs:17:const LOADER: &str = "amd_fidelityfx_loader_dx12.dll";
+> crates\victory-gpu\src\streamline\fsr4.rs:18:const UPSCALER: &str = "amd_fidelityfx_upscaler_dx12.dll";
+  crates\victory-gpu\src\streamline\fsr4.rs:19:
+  crates\victory-gpu\src\streamline\fsr4.rs:20:const OK: u32 = 0;
+  crates\victory-gpu\src\streamline\fsr4.rs:21:const ERROR: u32 = 1;
+  crates\victory-gpu\src\streamline\fsr4.rs:22:const ERROR_PARAMETER: u32 = 6;
+  crates\victory-gpu\src\streamline\fsr4.rs:23:
+  crates\victory-gpu\src\streamline\fsr4.rs:24:const CREATE_BACKEND_DX12: u64 = 0x0000_0002;
+> crates\victory-gpu\src\streamline\fsr4.rs:25:const CREATE_UPSCALE: u64 = 0x0001_0000;
+> crates\victory-gpu\src\streamline\fsr4.rs:26:const CREATE_UPSCALE_VERSION: u64 = 0x0001_000b;
+> crates\victory-gpu\src\streamline\fsr4.rs:27:const DISPATCH_UPSCALE: u64 = 0x0001_0001;
+> crates\victory-gpu\src\streamline\fsr4.rs:28:const UPSCALER_VERSION: u32 = (4 << 22) | (1 << 12) | 2;
+  crates\victory-gpu\src\streamline\fsr4.rs:29:
+  crates\victory-gpu\src\streamline\fsr4.rs:30:#[repr(C)]
+  crates\victory-gpu\src\streamline\fsr4.rs:31:#[derive(Clone, Copy)]
+  crates\victory-gpu\src\streamline\fsr4.rs:32:struct Header {
+  crates\victory-gpu\src\streamline\fsr4.rs:33:    kind: u64,
+  crates\victory-gpu\src\streamline\fsr4.rs:34:    next: *mut Header,
+  crates\victory-gpu\src\streamline\fsr4.rs:35:}
+  crates\victory-gpu\src\streamline\fsr4.rs:53:    }
+  crates\victory-gpu\src\streamline\fsr4.rs:54:}
+  crates\victory-gpu\src\streamline\fsr4.rs:55:
+  crates\victory-gpu\src\streamline\fsr4.rs:56:#[repr(C)]
+> crates\victory-gpu\src\streamline\fsr4.rs:57:struct CreateUpscale {
+  crates\victory-gpu\src\streamline\fsr4.rs:58:    header: Header,
+  crates\victory-gpu\src\streamline\fsr4.rs:59:    flags: u32,
+  crates\victory-gpu\src\streamline\fsr4.rs:60:    max_render: Dims,
+> crates\victory-gpu\src\streamline\fsr4.rs:61:    max_upscale: Dims,
+  crates\victory-gpu\src\streamline\fsr4.rs:62:    message: usize,
+  crates\victory-gpu\src\streamline\fsr4.rs:63:}
+  crates\victory-gpu\src\streamline\fsr4.rs:64:
+  crates\victory-gpu\src\streamline\fsr4.rs:65:#[repr(C)]
+  crates\victory-gpu\src\streamline\fsr4.rs:66:struct Version {
+  crates\victory-gpu\src\streamline\fsr4.rs:67:    header: Header,
+  crates\victory-gpu\src\streamline\fsr4.rs:68:    version: u32,
+  crates\victory-gpu\src\streamline\fsr4.rs:86:        Self { x, y }
+  crates\victory-gpu\src\streamline\fsr4.rs:87:    }
+  crates\victory-gpu\src\streamline\fsr4.rs:88:}
+  crates\victory-gpu\src\streamline\fsr4.rs:89:
+> crates\victory-gpu\src\streamline\fsr4.rs:90:/// The SDK's `ffxDispatchDescUpscale` ABI (ffx_upscale.h).
+  crates\victory-gpu\src\streamline\fsr4.rs:91:#[repr(C)]
+> crates\victory-gpu\src\streamline\fsr4.rs:92:struct DispatchUpscale {
+  crates\victory-gpu\src\streamline\fsr4.rs:93:    header: Header,
+  crates\victory-gpu\src\streamline\fsr4.rs:94:    command_list: *mut c_void,
+  crates\victory-gpu\src\streamline\fsr4.rs:95:    resources: [Resource; 7],
+  crates\victory-gpu\src\streamline\fsr4.rs:96:    jitter: Float2,
+  crates\victory-gpu\src\streamline\fsr4.rs:97:    motion_scale: Float2,
+  crates\victory-gpu\src\streamline\fsr4.rs:98:    render_size: Dims,
+> crates\victory-gpu\src\streamline\fsr4.rs:99:    upscale_size: Dims,
+  crates\victory-gpu\src\streamline\fsr4.rs:100:    enable_sharpening: u8,
+  crates\victory-gpu\src\streamline\fsr4.rs:101:    sharpness: f32,
+  crates\victory-gpu\src\streamline\fsr4.rs:102:    frame_time_delta: f32,
+  crates\victory-gpu\src\streamline\fsr4.rs:103:    pre_exposure: f32,
+  crates\victory-gpu\src\streamline\fsr4.rs:104:    reset: u8,
+  crates\victory-gpu\src\streamline\fsr4.rs:105:    camera_near: f32,
+  crates\victory-gpu\src\streamline\fsr4.rs:106:    camera_far: f32,
+  crates\victory-gpu\src\streamline\fsr4.rs:112:type Create = unsafe extern "C" fn(*mut *mut c_void, *mut Header, *cons
+t c_void) -> u32;
+  crates\victory-gpu\src\streamline\fsr4.rs:113:type Destroy = unsafe extern "C" fn(*mut *mut c_void, *const c_void) ->
+ u32;
+  crates\victory-gpu\src\streamline\fsr4.rs:114:type Configure = unsafe extern "C" fn(*mut *mut c_void, *const Header)
+-> u32;
+  crates\victory-gpu\src\streamline\fsr4.rs:115:type Query = unsafe extern "C" fn(*mut *mut c_void, *mut Header) -> u32
+;
+> crates\victory-gpu\src\streamline\fsr4.rs:116:type Dispatch = unsafe extern "C" fn(*mut *mut c_void, *const Header) -
+> u32;
+  crates\victory-gpu\src\streamline\fsr4.rs:117:
+  crates\victory-gpu\src\streamline\fsr4.rs:118:struct Ffx {
+  crates\victory-gpu\src\streamline\fsr4.rs:119:    create: Create,
+  crates\victory-gpu\src\streamline\fsr4.rs:120:    destroy: Destroy,
+  crates\victory-gpu\src\streamline\fsr4.rs:121:    configure: Configure,
+  crates\victory-gpu\src\streamline\fsr4.rs:122:    query: Query,
+> crates\victory-gpu\src\streamline\fsr4.rs:123:    dispatch: Dispatch,
+  crates\victory-gpu\src\streamline\fsr4.rs:124:    _loader: Library,
+> crates\victory-gpu\src\streamline\fsr4.rs:125:    _upscaler: Library,
+  crates\victory-gpu\src\streamline\fsr4.rs:126:}
+  crates\victory-gpu\src\streamline\fsr4.rs:127:
+  crates\victory-gpu\src\streamline\fsr4.rs:128:static FFX: OnceLock<Ffx> = OnceLock::new();
+  crates\victory-gpu\src\streamline\fsr4.rs:129:
+  crates\victory-gpu\src\streamline\fsr4.rs:130:/// AMD documents that pointers in the create descriptor chain must rem
+ain
+> crates\victory-gpu\src\streamline\fsr4.rs:131:/// valid until ffxDestroyContext. The boxes keep each descriptor at a
+stable
+  crates\victory-gpu\src\streamline\fsr4.rs:132:/// address; the device clone keeps the backend's ID3D12Device alive as
+ well.
+  crates\victory-gpu\src\streamline\fsr4.rs:133:struct ContextLifetime {
+> crates\victory-gpu\src\streamline\fsr4.rs:134:    _create: Box<CreateUpscale>,
+  crates\victory-gpu\src\streamline\fsr4.rs:135:    _version: Box<Version>,
+  crates\victory-gpu\src\streamline\fsr4.rs:136:    _backend: Box<CreateBackendDX12>,
+  crates\victory-gpu\src\streamline\fsr4.rs:137:    _device: ID3D12Device,
+  crates\victory-gpu\src\streamline\fsr4.rs:138:}
+  crates\victory-gpu\src\streamline\fsr4.rs:139:
+  crates\victory-gpu\src\streamline\fsr4.rs:140:// SAFETY: D3D12 devices are free-threaded. The self-referential descri
+ptor
+  crates\victory-gpu\src\streamline\fsr4.rs:141:// pointers target the stable allocations owned by the boxes above; the
+ boxes
+  crates\victory-gpu\src\streamline\fsr4.rs:147:fn contexts() -> &'static Mutex<HashMap<usize, ContextLifetime>> {
+  crates\victory-gpu\src\streamline\fsr4.rs:148:    CONTEXTS.get_or_init(|| Mutex::new(HashMap::new()))
+  crates\victory-gpu\src\streamline\fsr4.rs:149:}
+  crates\victory-gpu\src\streamline\fsr4.rs:150:
+> crates\victory-gpu\src\streamline\fsr4.rs:151:pub(crate) fn init(dir: &Path) -> bool {
+  crates\victory-gpu\src\streamline\fsr4.rs:152:    if FFX.get().is_some() {
+  crates\victory-gpu\src\streamline\fsr4.rs:153:        return true;
+  crates\victory-gpu\src\streamline\fsr4.rs:154:    }
+  crates\victory-gpu\src\streamline\fsr4.rs:155:
+  crates\victory-gpu\src\streamline\fsr4.rs:156:    match load(dir) {
+  crates\victory-gpu\src\streamline\fsr4.rs:157:        Ok(ffx) => {
+  crates\victory-gpu\src\streamline\fsr4.rs:158:            let _ = FFX.set(ffx);
+  crates\victory-gpu\src\streamline\fsr4.rs:159:            tracing::info!(
+  crates\victory-gpu\src\streamline\fsr4.rs:160:                folder = %dir.display(),
+  crates\victory-gpu\src\streamline\fsr4.rs:161:                version = "4.1.2",
+> crates\victory-gpu\src\streamline\fsr4.rs:162:                "FSR4: AMD FidelityFX API exports and upscaler DLLs loa
+ded; signatures valid"
+  crates\victory-gpu\src\streamline\fsr4.rs:163:            );
+  crates\victory-gpu\src\streamline\fsr4.rs:164:            true
+  crates\victory-gpu\src\streamline\fsr4.rs:165:        }
+  crates\victory-gpu\src\streamline\fsr4.rs:166:        Err(why) => {
+  crates\victory-gpu\src\streamline\fsr4.rs:167:            tracing::warn!(folder = %dir.display(), "FSR4: {why}; FSR4
+stays off");
+  crates\victory-gpu\src\streamline\fsr4.rs:168:            false
+  crates\victory-gpu\src\streamline\fsr4.rs:169:        }
+  crates\victory-gpu\src\streamline\fsr4.rs:198:        Ok(Library(module))
+  crates\victory-gpu\src\streamline\fsr4.rs:199:    };
+  crates\victory-gpu\src\streamline\fsr4.rs:200:
+  crates\victory-gpu\src\streamline\fsr4.rs:201:    // Load the effect first so the API loader discovers the intended p
+rovider.
+> crates\victory-gpu\src\streamline\fsr4.rs:202:    let upscaler = open(UPSCALER)?;
+  crates\victory-gpu\src\streamline\fsr4.rs:203:    let loader = open(LOADER)?;
+  crates\victory-gpu\src\streamline\fsr4.rs:204:    let module = loader.0;
+  crates\victory-gpu\src\streamline\fsr4.rs:205:    let find = |name: &CStr| -> Result<*const c_void, String> {
+  crates\victory-gpu\src\streamline\fsr4.rs:206:        // SAFETY: a loaded module and a NUL-terminated export name.
+  crates\victory-gpu\src\streamline\fsr4.rs:207:        unsafe { GetProcAddress(module, name.as_ptr().cast()) }
+  crates\victory-gpu\src\streamline\fsr4.rs:208:            .map(|function| function as *const c_void)
+  crates\victory-gpu\src\streamline\fsr4.rs:209:            .ok_or_else(|| format!("{LOADER} has no {}", name.to_string
+_lossy()))
+  crates\victory-gpu\src\streamline\fsr4.rs:210:    };
+  crates\victory-gpu\src\streamline\fsr4.rs:211:
+  crates\victory-gpu\src\streamline\fsr4.rs:212:    // SAFETY: export signatures are declared by AMD's ffx_api.h.
+> crates\victory-gpu\src\streamline\fsr4.rs:213:    let create = unsafe { std::mem::transmute::<*const c_void, Create>(
+find(c"ffxCreateContext")?) };
+> crates\victory-gpu\src\streamline\fsr4.rs:214:    let destroy = unsafe { std::mem::transmute::<*const c_void, Destroy
+>(find(c"ffxDestroyContext")?) };
+  crates\victory-gpu\src\streamline\fsr4.rs:215:    let configure = unsafe { std::mem::transmute::<*const c_void, Confi
+gure>(find(c"ffxConfigure")?) };
+  crates\victory-gpu\src\streamline\fsr4.rs:216:    let query = unsafe { std::mem::transmute::<*const c_void, Query>(fi
+nd(c"ffxQuery")?) };
+> crates\victory-gpu\src\streamline\fsr4.rs:217:    let dispatch = unsafe { std::mem::transmute::<*const c_void, Dispat
+ch>(find(c"ffxDispatch")?) };
+  crates\victory-gpu\src\streamline\fsr4.rs:218:
+> crates\victory-gpu\src\streamline\fsr4.rs:219:    Ok(Ffx { create, destroy, configure, query, dispatch, _loader: load
+er, _upscaler: upscaler })
+  crates\victory-gpu\src\streamline\fsr4.rs:220:}
+  crates\victory-gpu\src\streamline\fsr4.rs:221:
+> crates\victory-gpu\src\streamline\fsr4.rs:222:pub fn serving() -> bool {
+  crates\victory-gpu\src\streamline\fsr4.rs:223:    FFX.get().is_some()
+  crates\victory-gpu\src\streamline\fsr4.rs:224:}
+  crates\victory-gpu\src\streamline\fsr4.rs:225:
+  crates\victory-gpu\src\streamline\fsr4.rs:226:pub fn has_context(handle: usize) -> bool {
+  crates\victory-gpu\src\streamline\fsr4.rs:227:    contexts().lock().unwrap_or_else(|e| e.into_inner()).contains_key(&
+handle)
+  crates\victory-gpu\src\streamline\fsr4.rs:228:}
+  crates\victory-gpu\src\streamline\fsr4.rs:229:
+  crates\victory-gpu\src\streamline\fsr4.rs:247:        header: Header::new(CREATE_BACKEND_DX12),
+  crates\victory-gpu\src\streamline\fsr4.rs:248:        device: device.as_raw(),
+  crates\victory-gpu\src\streamline\fsr4.rs:249:    });
+  crates\victory-gpu\src\streamline\fsr4.rs:250:    let mut version = Box::new(Version {
+> crates\victory-gpu\src\streamline\fsr4.rs:251:        header: Header::new(CREATE_UPSCALE_VERSION),
+> crates\victory-gpu\src\streamline\fsr4.rs:252:        version: UPSCALER_VERSION,
+  crates\victory-gpu\src\streamline\fsr4.rs:253:    });
+  crates\victory-gpu\src\streamline\fsr4.rs:254:    version.header.next = &mut backend.header;
+> crates\victory-gpu\src\streamline\fsr4.rs:255:    let mut create = Box::new(CreateUpscale {
+> crates\victory-gpu\src\streamline\fsr4.rs:256:        header: Header::new(CREATE_UPSCALE),
+  crates\victory-gpu\src\streamline\fsr4.rs:257:        flags,
+  crates\victory-gpu\src\streamline\fsr4.rs:258:        max_render: max_render.into(),
+> crates\victory-gpu\src\streamline\fsr4.rs:259:        max_upscale: max_output.into(),
+  crates\victory-gpu\src\streamline\fsr4.rs:260:        message,
+  crates\victory-gpu\src\streamline\fsr4.rs:261:    });
+  crates\victory-gpu\src\streamline\fsr4.rs:262:    create.header.next = &mut version.header;
+  crates\victory-gpu\src\streamline\fsr4.rs:263:
+  crates\victory-gpu\src\streamline\fsr4.rs:264:    let mut context = std::ptr::null_mut();
+  crates\victory-gpu\src\streamline\fsr4.rs:265:    // SAFETY: descriptor links point to stable boxes; the backend devi
+ce is
+  crates\victory-gpu\src\streamline\fsr4.rs:266:    // also retained in ContextLifetime before any later destroy can oc
+cur.
+  crates\victory-gpu\src\streamline\fsr4.rs:267:    tracing::info!(
+  crates\victory-gpu\src\streamline\fsr4.rs:268:        flags,
+  crates\victory-gpu\src\streamline\fsr4.rs:269:        max_render = ?max_render,
+  crates\victory-gpu\src\streamline\fsr4.rs:270:        max_output = ?max_output,
+> crates\victory-gpu\src\streamline\fsr4.rs:271:        "FSR4: calling AMD PC/DX12 ffxCreateContext"
+  crates\victory-gpu\src\streamline\fsr4.rs:272:    );
+> crates\victory-gpu\src\streamline\fsr4.rs:273:    let code = unsafe { (ffx.create)(&mut context, &mut create.header,
+std::ptr::null()) };
+  crates\victory-gpu\src\streamline\fsr4.rs:274:    if code != OK || context.is_null() {
+> crates\victory-gpu\src\streamline\fsr4.rs:275:        tracing::error!(code, max_render = ?max_render, max_output = ?m
+ax_output, "FSR4: ffxCreateContext failed");
+  crates\victory-gpu\src\streamline\fsr4.rs:276:        return Err(if code == OK { ERROR } else { code });
+  crates\victory-gpu\src\streamline\fsr4.rs:277:    }
+  crates\victory-gpu\src\streamline\fsr4.rs:278:
+  crates\victory-gpu\src\streamline\fsr4.rs:279:    let handle = context as usize;
+  crates\victory-gpu\src\streamline\fsr4.rs:280:    let lifetime = ContextLifetime {
+  crates\victory-gpu\src\streamline\fsr4.rs:281:        _create: create,
+  crates\victory-gpu\src\streamline\fsr4.rs:282:        _version: version,
+  crates\victory-gpu\src\streamline\fsr4.rs:319:    // Complete queued work before the provider releases context-owned
+GPU
+  crates\victory-gpu\src\streamline\fsr4.rs:320:    // resources. The registered descriptor chain remains alive during
+destroy.
+  crates\victory-gpu\src\streamline\fsr4.rs:321:    crate::external::finish_submitted();
+  crates\victory-gpu\src\streamline\fsr4.rs:322:    // SAFETY: caller supplies the live context pointer registered abov
+e.
+> crates\victory-gpu\src\streamline\fsr4.rs:323:    let code = unsafe { (ffx.destroy)(context, std::ptr::null()) };
+  crates\victory-gpu\src\streamline\fsr4.rs:324:    if code == OK {
+  crates\victory-gpu\src\streamline\fsr4.rs:325:        contexts().lock().unwrap_or_else(|e| e.into_inner()).remove(&ha
+ndle);
+  crates\victory-gpu\src\streamline\fsr4.rs:326:    }
+  crates\victory-gpu\src\streamline\fsr4.rs:327:    code
+  crates\victory-gpu\src\streamline\fsr4.rs:328:}
+  crates\victory-gpu\src\streamline\fsr4.rs:329:
+  crates\victory-gpu\src\streamline\fsr4.rs:330:const QUERY_GET_VERSIONS: u64 = 4;
+  crates\victory-gpu\src\streamline\fsr4.rs:348:    if desc.is_null() {
+  crates\victory-gpu\src\streamline\fsr4.rs:349:        return ERROR_PARAMETER;
+  crates\victory-gpu\src\streamline\fsr4.rs:350:    }
+  crates\victory-gpu\src\streamline\fsr4.rs:351:    // SAFETY: this is the caller's SDK configure descriptor.
+> crates\victory-gpu\src\streamline\fsr4.rs:352:    unsafe { (ffx.configure)(context, desc.cast()) }
+  crates\victory-gpu\src\streamline\fsr4.rs:353:}
+  crates\victory-gpu\src\streamline\fsr4.rs:354:
+  crates\victory-gpu\src\streamline\fsr4.rs:355:/// Forwards a query to the PC SDK. GetVersions must receive our host D
+3D12
+  crates\victory-gpu\src\streamline\fsr4.rs:356:/// device, not the title's Xbox device pointer.
+  crates\victory-gpu\src\streamline\fsr4.rs:357:pub unsafe fn query(context: *mut *mut c_void, desc: *mut c_void) -> u3
+2 {
+  crates\victory-gpu\src\streamline\fsr4.rs:358:    let Some(ffx) = FFX.get() else { return ERROR };
+  crates\victory-gpu\src\streamline\fsr4.rs:359:    if desc.is_null() {
+  crates\victory-gpu\src\streamline\fsr4.rs:364:    // SAFETY: the descriptor starts with the common FFX API header.
+  crates\victory-gpu\src\streamline\fsr4.rs:365:    if unsafe { (*header).kind } == QUERY_GET_VERSIONS {
+  crates\victory-gpu\src\streamline\fsr4.rs:366:        let versions = desc.cast::<QueryGetVersions>();
+  crates\victory-gpu\src\streamline\fsr4.rs:367:        // SAFETY: kind identifies this exact descriptor layout.
+> crates\victory-gpu\src\streamline\fsr4.rs:368:        if unsafe { (*versions).create_desc_type } == CREATE_UPSCALE {
+  crates\victory-gpu\src\streamline\fsr4.rs:369:            let Some(host) = crate::host::host() else { return ERROR };
+  crates\victory-gpu\src\streamline\fsr4.rs:370:            // SAFETY: the query descriptor is writable and remains liv
+e for
+  crates\victory-gpu\src\streamline\fsr4.rs:371:            // the duration of the SDK call. Restore the caller's value
+ after.
+  crates\victory-gpu\src\streamline\fsr4.rs:372:            let previous = unsafe { (*versions).device };
+  crates\victory-gpu\src\streamline\fsr4.rs:373:            unsafe { (*versions).device = host.device.as_raw() };
+> crates\victory-gpu\src\streamline\fsr4.rs:374:            let code = unsafe { (ffx.query)(context, header) };
+  crates\victory-gpu\src\streamline\fsr4.rs:375:            unsafe { (*versions).device = previous };
+  crates\victory-gpu\src\streamline\fsr4.rs:376:            return code;
+  crates\victory-gpu\src\streamline\fsr4.rs:377:        }
+  crates\victory-gpu\src\streamline\fsr4.rs:378:    }
+  crates\victory-gpu\src\streamline\fsr4.rs:379:
+  crates\victory-gpu\src\streamline\fsr4.rs:380:    // SAFETY: the descriptor starts with the common FFX API header.
+> crates\victory-gpu\src\streamline\fsr4.rs:381:    unsafe { (ffx.query)(context, header) }
+  crates\victory-gpu\src\streamline\fsr4.rs:382:}
+  crates\victory-gpu\src\streamline\fsr4.rs:383:
+> crates\victory-gpu\src\streamline\fsr4.rs:384:/// Records an FSR4 upscale at the title's dispatch point, using Victor
+y's
+  crates\victory-gpu\src\streamline\fsr4.rs:385:/// translated host command list and host copies of the title's resourc
+es.
+> crates\victory-gpu\src\streamline\fsr4.rs:386:pub fn dispatch(up: &Upscale) -> u32 {
+  crates\victory-gpu\src\streamline\fsr4.rs:387:    let Some(ffx) = FFX.get() else { return ERROR };
+  crates\victory-gpu\src\streamline\fsr4.rs:388:    if !has_context(up.context) {
+  crates\victory-gpu\src\streamline\fsr4.rs:389:        return ERROR_PARAMETER;
+  crates\victory-gpu\src\streamline\fsr4.rs:390:    }
+  crates\victory-gpu\src\streamline\fsr4.rs:391:    if up.list.is_null()
+  crates\victory-gpu\src\streamline\fsr4.rs:392:        || [COLOUR, DEPTH, MOTION, OUTPUT].iter().any(|&i| up.resources
+[i].0.is_null())
+  crates\victory-gpu\src\streamline\fsr4.rs:393:        || up.camera.render.contains(&0)
+  crates\victory-gpu\src\streamline\fsr4.rs:395:    {
+  crates\victory-gpu\src\streamline\fsr4.rs:396:        return ERROR_PARAMETER;
+  crates\victory-gpu\src\streamline\fsr4.rs:397:    }
+  crates\victory-gpu\src\streamline\fsr4.rs:398:
+> crates\victory-gpu\src\streamline\fsr4.rs:399:    let dispatch_fn = ffx.dispatch;
+  crates\victory-gpu\src\streamline\fsr4.rs:400:    let up = *up;
+  crates\victory-gpu\src\streamline\fsr4.rs:401:    // A normal list executes this callback synchronously. With VICTORY
+_THIN,
+  crates\victory-gpu\src\streamline\fsr4.rs:402:    // it is queued in order and the SDK call completes during translat
+ion.
+  crates\victory-gpu\src\streamline\fsr4.rs:403:    let callback_code = Arc::new(AtomicU32::new(u32::MAX));
+  crates\victory-gpu\src\streamline\fsr4.rs:404:    let callback_result = Arc::clone(&callback_code);
+  crates\victory-gpu\src\streamline\fsr4.rs:405:    // Store raw object addresses as integers before entering the Send
+callback.
+  crates\victory-gpu\src\streamline\fsr4.rs:406:    // The title resources remain alive until this list's recorded work
+ runs.
+  crates\victory-gpu\src\streamline\fsr4.rs:418:                    }
+  crates\victory-gpu\src\streamline\fsr4.rs:419:                    continue;
+  crates\victory-gpu\src\streamline\fsr4.rs:420:                }
+  crates\victory-gpu\src\streamline\fsr4.rs:421:                if !crate::resource::is_resource(object) {
+> crates\victory-gpu\src\streamline\fsr4.rs:422:                    tracing::error!(index, "FSR4: dispatch resource is
+not a translated title resource");
+  crates\victory-gpu\src\streamline\fsr4.rs:423:                    callback_result.store(ERROR_PARAMETER, Ordering::Re
+lease);
+  crates\victory-gpu\src\streamline\fsr4.rs:424:                    return true;
+  crates\victory-gpu\src\streamline\fsr4.rs:425:                }
+  crates\victory-gpu\src\streamline\fsr4.rs:426:
+  crates\victory-gpu\src\streamline\fsr4.rs:427:                let resource = object.cast_mut();
+  crates\victory-gpu\src\streamline\fsr4.rs:428:                let output = index == OUTPUT;
+  crates\victory-gpu\src\streamline\fsr4.rs:429:                if !output && crate::external::prepare_input(host, reso
+urce).is_none() {
+  crates\victory-gpu\src\streamline\fsr4.rs:432:                    return true;
+  crates\victory-gpu\src\streamline\fsr4.rs:433:                }
+  crates\victory-gpu\src\streamline\fsr4.rs:434:                let wanted = if output { plan::output_state(state) } el
+se { plan::input_state(state) };
+  crates\victory-gpu\src\streamline\fsr4.rs:435:                let Some((texture, actual)) = crate::external::host_tex
+ture(host, resource, wanted) else {
+> crates\victory-gpu\src\streamline\fsr4.rs:436:                    tracing::error!(index, "FSR4: dispatch resource has
+ no host D3D12 texture");
+  crates\victory-gpu\src\streamline\fsr4.rs:437:                    callback_result.store(ERROR_PARAMETER, Ordering::Re
+lease);
+  crates\victory-gpu\src\streamline\fsr4.rs:438:                    return true;
+  crates\victory-gpu\src\streamline\fsr4.rs:439:                };
+  crates\victory-gpu\src\streamline\fsr4.rs:440:                if actual != wanted {
+  crates\victory-gpu\src\streamline\fsr4.rs:441:                    tracing::error!(index, wanted, actual, "FSR4: resou
+rce cannot enter the required D3D12 state");
+  crates\victory-gpu\src\streamline\fsr4.rs:442:                    callback_result.store(ERROR_PARAMETER, Ordering::Re
+lease);
+  crates\victory-gpu\src\streamline\fsr4.rs:443:                    return true;
+  crates\victory-gpu\src\streamline\fsr4.rs:444:                }
+  crates\victory-gpu\src\streamline\fsr4.rs:445:                resources[index] = Resource::texture(&texture, actual);
+  crates\victory-gpu\src\streamline\fsr4.rs:446:            }
+  crates\victory-gpu\src\streamline\fsr4.rs:447:
+> crates\victory-gpu\src\streamline\fsr4.rs:448:            let desc = DispatchUpscale {
+> crates\victory-gpu\src\streamline\fsr4.rs:449:                header: Header::new(DISPATCH_UPSCALE),
+  crates\victory-gpu\src\streamline\fsr4.rs:450:                command_list: host.list.as_raw(),
+  crates\victory-gpu\src\streamline\fsr4.rs:451:                resources,
+  crates\victory-gpu\src\streamline\fsr4.rs:452:                jitter: up.camera.jitter.into(),
+  crates\victory-gpu\src\streamline\fsr4.rs:453:                motion_scale: up.camera.motion_scale.into(),
+  crates\victory-gpu\src\streamline\fsr4.rs:454:                render_size: up.camera.render.into(),
+> crates\victory-gpu\src\streamline\fsr4.rs:455:                upscale_size: up.camera.output.into(),
+  crates\victory-gpu\src\streamline\fsr4.rs:456:                enable_sharpening: u8::from(up.enable_sharpening),
+  crates\victory-gpu\src\streamline\fsr4.rs:457:                sharpness: up.sharpness,
+  crates\victory-gpu\src\streamline\fsr4.rs:458:                frame_time_delta: up.frame_ms,
+  crates\victory-gpu\src\streamline\fsr4.rs:459:                pre_exposure: up.pre_exposure,
+  crates\victory-gpu\src\streamline\fsr4.rs:460:                reset: u8::from(up.camera.reset),
+  crates\victory-gpu\src\streamline\fsr4.rs:461:                camera_near: up.camera.near,
+  crates\victory-gpu\src\streamline\fsr4.rs:462:                camera_far: up.camera.far,
+  crates\victory-gpu\src\streamline\fsr4.rs:463:                camera_fov_angle_vertical: up.camera.fov_y,
+  crates\victory-gpu\src\streamline\fsr4.rs:464:                view_space_to_meters_factor: up.view_space_to_meters_fa
+ctor,
+> crates\victory-gpu\src\streamline\fsr4.rs:465:                flags: up.dispatch_flags,
+  crates\victory-gpu\src\streamline\fsr4.rs:466:            };
+  crates\victory-gpu\src\streamline\fsr4.rs:467:            let mut context = up.context as *mut c_void;
+  crates\victory-gpu\src\streamline\fsr4.rs:468:            // SAFETY: the descriptor matches the SDK ABI, its resource
+s and
+  crates\victory-gpu\src\streamline\fsr4.rs:469:            // command list remain live for this call, and the context
+belongs
+  crates\victory-gpu\src\streamline\fsr4.rs:470:            // to the loaded PC FSR4 provider.
+> crates\victory-gpu\src\streamline\fsr4.rs:471:            let code = unsafe { (dispatch_fn)(&mut context, &desc.heade
+r) };
+  crates\victory-gpu\src\streamline\fsr4.rs:472:            if code == OK {
+  crates\victory-gpu\src\streamline\fsr4.rs:473:                crate::external::output_written(
+  crates\victory-gpu\src\streamline\fsr4.rs:474:                    (resources_sendable[OUTPUT].0 as *const crate::obje
+ct::Object).cast_mut(),
+  crates\victory-gpu\src\streamline\fsr4.rs:475:                );
+> crates\victory-gpu\src\streamline\fsr4.rs:476:                tracing::debug!(render = ?up.camera.render, output = ?u
+p.camera.output, "FSR4: upscale dispatch recorded");
+  crates\victory-gpu\src\streamline\fsr4.rs:477:            } else {
+> crates\victory-gpu\src\streamline\fsr4.rs:478:                tracing::error!(code, "FSR4: ffxDispatch failed");
+  crates\victory-gpu\src\streamline\fsr4.rs:479:            }
+  crates\victory-gpu\src\streamline\fsr4.rs:480:            callback_result.store(code, Ordering::Release);
+  crates\victory-gpu\src\streamline\fsr4.rs:481:            // Replay the title's bindings even on provider failure: re
+source
+  crates\victory-gpu\src\streamline\fsr4.rs:482:            // transitions or upload work may already have been recorde
+d.
+  crates\victory-gpu\src\streamline\fsr4.rs:483:            true
+  crates\victory-gpu\src\streamline\fsr4.rs:484:        }),
+  crates\victory-gpu\src\streamline\fsr4.rs:485:    );
+  crates\victory-gpu\src\streamline\fsr4.rs:498:    fn context_descriptors_match_sdk_abi() {
+  crates\victory-gpu\src\streamline\fsr4.rs:499:        assert_eq!(std::mem::size_of::<Header>(), 16);
+  crates\victory-gpu\src\streamline\fsr4.rs:500:        assert_eq!(std::mem::size_of::<Dims>(), 8);
+  crates\victory-gpu\src\streamline\fsr4.rs:501:        assert_eq!(std::mem::size_of::<QueryGetVersions>(), 56);
+> crates\victory-gpu\src\streamline\fsr4.rs:502:        assert_eq!(std::mem::size_of::<CreateUpscale>(), 0x30);
+  crates\victory-gpu\src\streamline\fsr4.rs:503:        assert_eq!(std::mem::size_of::<Version>(), 24);
+  crates\victory-gpu\src\streamline\fsr4.rs:504:        assert_eq!(std::mem::size_of::<CreateBackendDX12>(), 24);
+  crates\victory-gpu\src\streamline\fsr4.rs:505:        assert_eq!(CREATE_BACKEND_DX12, 0x0000_0002);
+> crates\victory-gpu\src\streamline\fsr4.rs:506:        assert_eq!(CREATE_UPSCALE, 0x0001_0000);
+> crates\victory-gpu\src\streamline\fsr4.rs:507:        assert_eq!(CREATE_UPSCALE_VERSION, 0x0001_000b);
+> crates\victory-gpu\src\streamline\fsr4.rs:508:        assert_eq!(UPSCALER_VERSION, 0x0100_1002);
+  crates\victory-gpu\src\streamline\fsr4.rs:509:    }
+  crates\victory-gpu\src\streamline\fsr4.rs:510:
+  crates\victory-gpu\src\streamline\fsr4.rs:511:    #[test]
+> crates\victory-gpu\src\streamline\fsr4.rs:512:    fn dispatch_descriptor_matches_sdk_abi() {
+  crates\victory-gpu\src\streamline\fsr4.rs:513:        use std::mem::{offset_of, size_of};
+  crates\victory-gpu\src\streamline\fsr4.rs:514:        assert_eq!(size_of::<Resource>(), 48);
+  crates\victory-gpu\src\streamline\fsr4.rs:515:        assert_eq!(size_of::<Float2>(), 8);
+> crates\victory-gpu\src\streamline\fsr4.rs:516:        assert_eq!(size_of::<DispatchUpscale>(), 0x1b0);
+> crates\victory-gpu\src\streamline\fsr4.rs:517:        assert_eq!(offset_of!(DispatchUpscale, command_list), 0x10);
+> crates\victory-gpu\src\streamline\fsr4.rs:518:        assert_eq!(offset_of!(DispatchUpscale, resources), 0x18);
+> crates\victory-gpu\src\streamline\fsr4.rs:519:        assert_eq!(offset_of!(DispatchUpscale, jitter), 0x168);
+> crates\victory-gpu\src\streamline\fsr4.rs:520:        assert_eq!(offset_of!(DispatchUpscale, enable_sharpening), 0x18
+8);
+> crates\victory-gpu\src\streamline\fsr4.rs:521:        assert_eq!(offset_of!(DispatchUpscale, sharpness), 0x18c);
+> crates\victory-gpu\src\streamline\fsr4.rs:522:        assert_eq!(offset_of!(DispatchUpscale, frame_time_delta), 0x190
+);
+> crates\victory-gpu\src\streamline\fsr4.rs:523:        assert_eq!(offset_of!(DispatchUpscale, reset), 0x198);
+> crates\victory-gpu\src\streamline\fsr4.rs:524:        assert_eq!(offset_of!(DispatchUpscale, camera_near), 0x19c);
+> crates\victory-gpu\src\streamline\fsr4.rs:525:        assert_eq!(offset_of!(DispatchUpscale, flags), 0x1ac);
+> crates\victory-gpu\src\streamline\fsr4.rs:526:        assert_eq!(DISPATCH_UPSCALE, 0x0001_0001);
+  crates\victory-gpu\src\streamline\fsr4.rs:527:    }
+  crates\victory-gpu\src\streamline\fsr4.rs:528:}
+
+========== C:\Users\yigit\AppData\Local\AmericasLauncher\sources\nvidia\crates\victory-hle\src\modules\fidelityfx.rs ==========
+  crates\victory-hle\src\modules\fidelityfx.rs:2://! functions over chains of descriptions, each starting with a type i
+d and
+  crates\victory-hle\src\modules\fidelityfx.rs:3://! the next one's address. With DLSS or frame generation on
+  crates\victory-hle\src\modules\fidelityfx.rs:4://! (`victory_gpu::streamline`, `VICTORY_DLSS=1`, `VICTORY_FRAMEGEN=1`
+), the
+  crates\victory-hle\src\modules\fidelityfx.rs:5://! title's imports of it are bound to the functions here ([`Interpose
+`]),
+> crates\victory-hle\src\modules\fidelityfx.rs:6://! which call the title's own DLL for everything except an upscale di
+spatch
+  crates\victory-hle\src\modules\fidelityfx.rs:7://! DLSS takes: DLSS then records the upscaling at that place of the t
+itle's
+  crates\victory-hle\src\modules\fidelityfx.rs:8://! command list instead, from the same textures into the same output.
+ With
+  crates\victory-hle\src\modules\fidelityfx.rs:9://! frame generation alone the title's own upscaling runs and its dept
+h and
+  crates\victory-hle\src\modules\fidelityfx.rs:10://! motion vectors are noted for the present. Without either switch,
+or
+  crates\victory-hle\src\modules\fidelityfx.rs:11://! without Streamline, the imports are bound as before.
+  crates\victory-hle\src\modules\fidelityfx.rs:12://!
+> crates\victory-hle\src\modules\fidelityfx.rs:13://! The title's upscaler context stays the title's own (its FidelityF
+X makes
+  crates\victory-hle\src\modules\fidelityfx.rs:14://! it), so the title's upscaling runs again on any frame DLSS does n
+ot take.
+  crates\victory-hle\src\modules\fidelityfx.rs:15://!
+  crates\victory-hle\src\modules\fidelityfx.rs:16://! The description layouts are the FidelityFX SDK's API (MIT) as Dex
+Nom's fork
+  crates\victory-hle\src\modules\fidelityfx.rs:17://! reads them (DexNom/VIctory, `crates/victory-hle/src/modules/fidel
+ityfx.rs`,
+  crates\victory-hle\src\modules\fidelityfx.rs:18://! GPL-3.0-or-later), from which they are ported.
+  crates\victory-hle\src\modules\fidelityfx.rs:19:#![allow(non_snake_case)]
+  crates\victory-hle\src\modules\fidelityfx.rs:20:// Title code calls these through its import table.
+  crates\victory-hle\src\modules\fidelityfx.rs:25:use std::sync::Mutex;
+  crates\victory-hle\src\modules\fidelityfx.rs:26:use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+  crates\victory-hle\src\modules\fidelityfx.rs:27:
+  crates\victory-hle\src\modules\fidelityfx.rs:28:use victory_gpu::object::Object;
+> crates\victory-hle\src\modules\fidelityfx.rs:29:use victory_gpu::streamline::{self, Taken, Upscale, plan::Camera};
+  crates\victory-hle\src\modules\fidelityfx.rs:30:use victory_loader::{ImportResolver, Provenance, Resolution};
+  crates\victory-hle\src\modules\fidelityfx.rs:31:use victory_pe::ImportSymbol;
+  crates\victory-hle\src\modules\fidelityfx.rs:32:
+> crates\victory-hle\src\modules\fidelityfx.rs:33:/// The DLL the title imports the API from (it loads the upscaler its
+elf).
+  crates\victory-hle\src\modules\fidelityfx.rs:34:pub const LOADER_DLL: &str = "amd_fidelityfx_loader_xbox.dll";
+  crates\victory-hle\src\modules\fidelityfx.rs:35:
+  crates\victory-hle\src\modules\fidelityfx.rs:36:// Return codes.
+  crates\victory-hle\src\modules\fidelityfx.rs:37:const OK: u32 = 0;
+  crates\victory-hle\src\modules\fidelityfx.rs:38:const PARAMETER: u32 = 6;
+  crates\victory-hle\src\modules\fidelityfx.rs:39:
+  crates\victory-hle\src\modules\fidelityfx.rs:40:// Description types.
+> crates\victory-hle\src\modules\fidelityfx.rs:41:const CREATE_UPSCALE: u64 = 0x1_0000;
+> crates\victory-hle\src\modules\fidelityfx.rs:42:const DISPATCH_UPSCALE: u64 = 0x1_0001;
+  crates\victory-hle\src\modules\fidelityfx.rs:43:
+  crates\victory-hle\src\modules\fidelityfx.rs:44:#[repr(C)]
+  crates\victory-hle\src\modules\fidelityfx.rs:45:#[derive(Clone, Copy, Debug)]
+  crates\victory-hle\src\modules\fidelityfx.rs:46:struct Header {
+  crates\victory-hle\src\modules\fidelityfx.rs:47:    kind: u64,
+  crates\victory-hle\src\modules\fidelityfx.rs:48:    next: *mut Header,
+  crates\victory-hle\src\modules\fidelityfx.rs:49:}
+  crates\victory-hle\src\modules\fidelityfx.rs:50:
+> crates\victory-hle\src\modules\fidelityfx.rs:51:/// An upscaler context: flags, largest render and output sizes, a me
+ssage
+  crates\victory-hle\src\modules\fidelityfx.rs:52:/// callback.
+  crates\victory-hle\src\modules\fidelityfx.rs:53:#[repr(C)]
+  crates\victory-hle\src\modules\fidelityfx.rs:54:#[derive(Clone, Copy, Debug)]
+> crates\victory-hle\src\modules\fidelityfx.rs:55:struct CreateUpscale {
+  crates\victory-hle\src\modules\fidelityfx.rs:56:    header: Header,
+  crates\victory-hle\src\modules\fidelityfx.rs:57:    flags: u32,
+  crates\victory-hle\src\modules\fidelityfx.rs:58:    max_render: [u32; 2],
+  crates\victory-hle\src\modules\fidelityfx.rs:59:    max_output: [u32; 2],
+  crates\victory-hle\src\modules\fidelityfx.rs:60:    message: usize,
+  crates\victory-hle\src\modules\fidelityfx.rs:61:}
+  crates\victory-hle\src\modules\fidelityfx.rs:62:
+  crates\victory-hle\src\modules\fidelityfx.rs:75:/// motion-vector scale, sizes, sharpening, frame time (ms), pre-expo
+sure,
+  crates\victory-hle\src\modules\fidelityfx.rs:76:/// reset, camera and flags. (The C `bool`s are read as bytes.)
+  crates\victory-hle\src\modules\fidelityfx.rs:77:#[repr(C)]
+  crates\victory-hle\src\modules\fidelityfx.rs:78:#[derive(Clone, Copy, Debug)]
+> crates\victory-hle\src\modules\fidelityfx.rs:79:struct DispatchUpscale {
+  crates\victory-hle\src\modules\fidelityfx.rs:80:    header: Header,
+  crates\victory-hle\src\modules\fidelityfx.rs:81:    list: *mut c_void,
+  crates\victory-hle\src\modules\fidelityfx.rs:82:    resources: [Resource; 7],
+  crates\victory-hle\src\modules\fidelityfx.rs:83:    jitter: [f32; 2],
+  crates\victory-hle\src\modules\fidelityfx.rs:84:    motion_scale: [f32; 2],
+  crates\victory-hle\src\modules\fidelityfx.rs:85:    render_size: [u32; 2],
+> crates\victory-hle\src\modules\fidelityfx.rs:86:    upscale_size: [u32; 2],
+  crates\victory-hle\src\modules\fidelityfx.rs:87:    enable_sharpening: u8,
+  crates\victory-hle\src\modules\fidelityfx.rs:88:    sharpness: f32,
+  crates\victory-hle\src\modules\fidelityfx.rs:89:    frame_time_delta: f32,
+  crates\victory-hle\src\modules\fidelityfx.rs:90:    pre_exposure: f32,
+  crates\victory-hle\src\modules\fidelityfx.rs:91:    reset: u8,
+  crates\victory-hle\src\modules\fidelityfx.rs:92:    camera_near: f32,
+  crates\victory-hle\src\modules\fidelityfx.rs:93:    camera_far: f32,
+  crates\victory-hle\src\modules\fidelityfx.rs:95:    view_space_to_meters_factor: f32,
+  crates\victory-hle\src\modules\fidelityfx.rs:96:    flags: u32,
+  crates\victory-hle\src\modules\fidelityfx.rs:97:}
+  crates\victory-hle\src\modules\fidelityfx.rs:98:
+> crates\victory-hle\src\modules\fidelityfx.rs:99:const _: () = assert!(size_of::<CreateUpscale>() == 0x30);
+  crates\victory-hle\src\modules\fidelityfx.rs:100:const _: () = assert!(size_of::<Resource>() == 0x30);
+> crates\victory-hle\src\modules\fidelityfx.rs:101:const _: () = assert!(size_of::<DispatchUpscale>() == 0x1b0);
+  crates\victory-hle\src\modules\fidelityfx.rs:102:
+  crates\victory-hle\src\modules\fidelityfx.rs:103:type Create = unsafe extern "C" fn(*mut *mut c_void, *mut Header, *c
+onst c_void) -> u32;
+  crates\victory-hle\src\modules\fidelityfx.rs:104:type Destroy = unsafe extern "C" fn(*mut *mut c_void, *const c_void)
+ -> u32;
+> crates\victory-hle\src\modules\fidelityfx.rs:105:/// Configure, query and dispatch.
+  crates\victory-hle\src\modules\fidelityfx.rs:106:type Call = unsafe extern "C" fn(*mut *mut c_void, *mut Header) -> u
+32;
+  crates\victory-hle\src\modules\fidelityfx.rs:107:
+  crates\victory-hle\src\modules\fidelityfx.rs:108:/// The title's own functions, by [`NAMES`].
+  crates\victory-hle\src\modules\fidelityfx.rs:109:static ORIGINALS: [AtomicUsize; 5] = [const { AtomicUsize::new(0) };
+ 5];
+> crates\victory-hle\src\modules\fidelityfx.rs:110:const NAMES: [&str; 5] = ["ffxCreateContext", "ffxDestroyContext", "
+ffxConfigure", "ffxQuery", "ffxDispatch"];
+  crates\victory-hle\src\modules\fidelityfx.rs:111:
+> crates\victory-hle\src\modules\fidelityfx.rs:112:/// An upscaler context the title made: its creation flags and large
+st
+  crates\victory-hle\src\modules\fidelityfx.rs:113:/// sizes.
+  crates\victory-hle\src\modules\fidelityfx.rs:114:#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+  crates\victory-hle\src\modules\fidelityfx.rs:115:struct Created {
+  crates\victory-hle\src\modules\fidelityfx.rs:116:    flags: u32,
+  crates\victory-hle\src\modules\fidelityfx.rs:117:    max_render: [u32; 2],
+  crates\victory-hle\src\modules\fidelityfx.rs:118:    max_output: [u32; 2],
+  crates\victory-hle\src\modules\fidelityfx.rs:119:    /// Made smaller than asked for the shipping FSR4 (DLSS on): the
+ title's
+  crates\victory-hle\src\modules\fidelityfx.rs:139:
+  crates\victory-hle\src\modules\fidelityfx.rs:140:impl ImportResolver for Interpose<'_> {
+  crates\victory-hle\src\modules\fidelityfx.rs:141:    fn resolve(&self, dll: &str, symbol: &ImportSymbol) -> Resolutio
+n {
+  crates\victory-hle\src\modules\fidelityfx.rs:142:        let found = self.inner.resolve(dll, symbol);
+> crates\victory-hle\src\modules\fidelityfx.rs:143:        if !dll.eq_ignore_ascii_case(LOADER_DLL) || !streamline::ser
+ving() {
+  crates\victory-hle\src\modules\fidelityfx.rs:144:            return found;
+  crates\victory-hle\src\modules\fidelityfx.rs:145:        }
+  crates\victory-hle\src\modules\fidelityfx.rs:146:        match (&found, symbol) {
+  crates\victory-hle\src\modules\fidelityfx.rs:147:            (&Resolution::Found { address, .. }, ImportSymbol::Name
+{ name, .. }) => match interpose(name, address) {
+  crates\victory-hle\src\modules\fidelityfx.rs:148:                Some(ours) => Resolution::Found { address: ours, pro
+venance: Provenance::Hle },
+  crates\victory-hle\src\modules\fidelityfx.rs:149:                None => found,
+  crates\victory-hle\src\modules\fidelityfx.rs:150:            },
+  crates\victory-hle\src\modules\fidelityfx.rs:157:fn interpose(name: &str, original: usize) -> Option<usize> {
+  crates\victory-hle\src\modules\fidelityfx.rs:158:    let i = NAMES.iter().position(|n| *n == name)?;
+  crates\victory-hle\src\modules\fidelityfx.rs:159:    ORIGINALS[i].store(original, Relaxed);
+  crates\victory-hle\src\modules\fidelityfx.rs:160:    let ours = [
+> crates\victory-hle\src\modules\fidelityfx.rs:161:        ffxCreateContext as *const () as usize,
+> crates\victory-hle\src\modules\fidelityfx.rs:162:        ffxDestroyContext as *const () as usize,
+  crates\victory-hle\src\modules\fidelityfx.rs:163:        ffxConfigure as *const () as usize,
+  crates\victory-hle\src\modules\fidelityfx.rs:164:        ffxQuery as *const () as usize,
+> crates\victory-hle\src\modules\fidelityfx.rs:165:        ffxDispatch as *const () as usize,
+  crates\victory-hle\src\modules\fidelityfx.rs:166:    ][i];
+  crates\victory-hle\src\modules\fidelityfx.rs:167:    tracing::info!(name, original = format_args!("{original:#x}"), "
+FidelityFX: the title's import goes through ours (DLSS / frame generation)");
+  crates\victory-hle\src\modules\fidelityfx.rs:168:    Some(ours)
+  crates\victory-hle\src\modules\fidelityfx.rs:169:}
+  crates\victory-hle\src\modules\fidelityfx.rs:170:
+  crates\victory-hle\src\modules\fidelityfx.rs:171:fn original(i: usize) -> Option<*const ()> {
+  crates\victory-hle\src\modules\fidelityfx.rs:172:    let address = ORIGINALS[i].load(Relaxed);
+  crates\victory-hle\src\modules\fidelityfx.rs:180:
+  crates\victory-hle\src\modules\fidelityfx.rs:181:/// The largest output the title's shipping FSR4 accepts: it carries
+ only the
+  crates\victory-hle\src\modules\fidelityfx.rs:182:/// fixed-resolution quality shader tables of the Series S (1280x720
+ in,
+  crates\victory-hle\src\modules\fidelityfx.rs:183:/// 1920x1080 out). Other sizes fail the context's creation ("Shippi
+ng FSR4
+> crates\victory-hle\src\modules\fidelityfx.rs:184:/// configuration mismatch: maxUpscaleSize must be 1920x1080", "maxR
+enderSize
+  crates\victory-hle\src\modules\fidelityfx.rs:185:/// must be 1280x720 for a tight fixed-resolution allocation or 1920
+x1080 for
+  crates\victory-hle\src\modules\fidelityfx.rs:186:/// the legacy allocation"), and the title, which does not look at t
+he result,
+  crates\victory-hle\src\modules\fidelityfx.rs:187:/// divides by zero at its first upscaling (2026-11-26, 4070 SUPER).
+  crates\victory-hle\src\modules\fidelityfx.rs:188:const SHIPPING_MAX_OUTPUT: [u32; 2] = [1920, 1080];
+  crates\victory-hle\src\modules\fidelityfx.rs:189:const SHIPPING_MAX_RENDER: [u32; 2] = [1280, 720];
+  crates\victory-hle\src\modules\fidelityfx.rs:190:
+  crates\victory-hle\src\modules\fidelityfx.rs:191:/// The sizes the title's shipping FSR4 accepts for a context, if `r
+ender` and
+  crates\victory-hle\src\modules\fidelityfx.rs:193:fn shipping_sizes(render: [u32; 2], output: [u32; 2]) -> Option<([u3
+2; 2], [u32; 2])> {
+  crates\victory-hle\src\modules\fidelityfx.rs:194:    ((render, output) != (SHIPPING_MAX_RENDER, SHIPPING_MAX_OUTPUT))
+.then_some((SHIPPING_MAX_RENDER, SHIPPING_MAX_OUTPUT))
+  crates\victory-hle\src\modules\fidelityfx.rs:195:}
+  crates\victory-hle\src\modules\fidelityfx.rs:196:
+> crates\victory-hle\src\modules\fidelityfx.rs:197:extern "C" fn ffxCreateContext(context: *mut *mut c_void, desc: *mut
+ Header, memory: *const c_void) -> u32 {
+  crates\victory-hle\src\modules\fidelityfx.rs:198:    let observed_kind = if desc.is_null() { None } else { Some(unsaf
+e { (*desc).kind }) };
+  crates\victory-hle\src\modules\fidelityfx.rs:199:    tracing::info!(
+  crates\victory-hle\src\modules\fidelityfx.rs:200:        kind = ?observed_kind,
+  crates\victory-hle\src\modules\fidelityfx.rs:201:        output_context_is_null = context.is_null(),
+> crates\victory-hle\src\modules\fidelityfx.rs:202:        fsr4_serving = streamline::fsr4::serving(),
+> crates\victory-hle\src\modules\fidelityfx.rs:203:        "FidelityFX: ffxCreateContext entered"
+  crates\victory-hle\src\modules\fidelityfx.rs:204:    );
+  crates\victory-hle\src\modules\fidelityfx.rs:205:    // FSR4 uses the PC SDK and the host D3D12 device. Never create
+an Xbox
+> crates\victory-hle\src\modules\fidelityfx.rs:206:    // context for a PC FSR4 upscaler descriptor.
+  crates\victory-hle\src\modules\fidelityfx.rs:207:    if !desc.is_null()
+> crates\victory-hle\src\modules\fidelityfx.rs:208:        && unsafe { (*desc).kind } == CREATE_UPSCALE
+> crates\victory-hle\src\modules\fidelityfx.rs:209:        && streamline::fsr4::serving()
+  crates\victory-hle\src\modules\fidelityfx.rs:210:    {
+  crates\victory-hle\src\modules\fidelityfx.rs:211:        if context.is_null() {
+  crates\victory-hle\src\modules\fidelityfx.rs:212:            return PARAMETER;
+  crates\victory-hle\src\modules\fidelityfx.rs:213:        }
+> crates\victory-hle\src\modules\fidelityfx.rs:214:        // SAFETY: CREATE_UPSCALE identifies this descriptor layout.
+> crates\victory-hle\src\modules\fidelityfx.rs:215:        let asked = unsafe { desc.cast::<CreateUpscale>().read() };
+  crates\victory-hle\src\modules\fidelityfx.rs:216:        tracing::info!(
+  crates\victory-hle\src\modules\fidelityfx.rs:217:            flags = asked.flags,
+  crates\victory-hle\src\modules\fidelityfx.rs:218:            max_render = ?asked.max_render,
+  crates\victory-hle\src\modules\fidelityfx.rs:219:            max_output = ?asked.max_output,
+  crates\victory-hle\src\modules\fidelityfx.rs:220:            "FidelityFX: routing create to PC/DX12 FSR4"
+  crates\victory-hle\src\modules\fidelityfx.rs:221:        );
+  crates\victory-hle\src\modules\fidelityfx.rs:222:        return match streamline::fsr4::create_context(
+  crates\victory-hle\src\modules\fidelityfx.rs:252:    let Some(create) = original(0) else { return PARAMETER };
+  crates\victory-hle\src\modules\fidelityfx.rs:253:    // SAFETY: the title's own function, with its arguments.
+  crates\victory-hle\src\modules\fidelityfx.rs:254:    let call = |desc: *mut Header| unsafe { std::mem::transmute::<*c
+onst (), Create>(create)(context, desc, memory) };
+  crates\victory-hle\src\modules\fidelityfx.rs:255:    // SAFETY: the title passes a chain of descriptions.
+> crates\victory-hle\src\modules\fidelityfx.rs:256:    let upscaler = !desc.is_null() && unsafe { (*desc).kind } == CRE
+ATE_UPSCALE;
+> crates\victory-hle\src\modules\fidelityfx.rs:257:    if !upscaler {
+  crates\victory-hle\src\modules\fidelityfx.rs:258:        return call(desc);
+  crates\victory-hle\src\modules\fidelityfx.rs:259:    }
+> crates\victory-hle\src\modules\fidelityfx.rs:260:    // SAFETY: an upscaler description, by its type.
+> crates\victory-hle\src\modules\fidelityfx.rs:261:    let asked = unsafe { desc.cast::<CreateUpscale>().read() };
+  crates\victory-hle\src\modules\fidelityfx.rs:262:    // With DLSS taking the upscalings, the title's own context only
+ has to
+  crates\victory-hle\src\modules\fidelityfx.rs:263:    // exist (for its queries and our bookkeeping): it is made at a
+size its
+  crates\victory-hle\src\modules\fidelityfx.rs:264:    // shipping tables accept, and DLSS gets the sizes the title ask
+ed for.
+  crates\victory-hle\src\modules\fidelityfx.rs:265:    let shipping = streamline::upscaling().then(|| shipping_sizes(as
+ked.max_render, asked.max_output)).flatten();
+  crates\victory-hle\src\modules\fidelityfx.rs:266:    let clamped = shipping.is_some();
+  crates\victory-hle\src\modules\fidelityfx.rs:267:    let code = if let Some((render, output)) = shipping {
+  crates\victory-hle\src\modules\fidelityfx.rs:268:        let mut fitted = asked;
+  crates\victory-hle\src\modules\fidelityfx.rs:269:        fitted.max_render = render;
+  crates\victory-hle\src\modules\fidelityfx.rs:270:        fitted.max_output = output;
+  crates\victory-hle\src\modules\fidelityfx.rs:271:        // SAFETY: the title's description, rewritten for the call a
+nd put back.
+> crates\victory-hle\src\modules\fidelityfx.rs:272:        unsafe { desc.cast::<CreateUpscale>().write(fitted) };
+  crates\victory-hle\src\modules\fidelityfx.rs:273:        let code = call(desc);
+  crates\victory-hle\src\modules\fidelityfx.rs:274:        // SAFETY: as above.
+> crates\victory-hle\src\modules\fidelityfx.rs:275:        unsafe { desc.cast::<CreateUpscale>().write(asked) };
+  crates\victory-hle\src\modules\fidelityfx.rs:276:        tracing::info!(
+  crates\victory-hle\src\modules\fidelityfx.rs:277:            asked_render = ?asked.max_render,
+  crates\victory-hle\src\modules\fidelityfx.rs:278:            asked_output = ?asked.max_output,
+  crates\victory-hle\src\modules\fidelityfx.rs:279:            made_render = ?fitted.max_render,
+  crates\victory-hle\src\modules\fidelityfx.rs:280:            made_output = ?fitted.max_output,
+  crates\victory-hle\src\modules\fidelityfx.rs:281:            code,
+> crates\victory-hle\src\modules\fidelityfx.rs:282:            "FidelityFX: the title's upscaler made at a size its shi
+pping FSR4 accepts; DLSS upscales to the size asked"
+  crates\victory-hle\src\modules\fidelityfx.rs:283:        );
+  crates\victory-hle\src\modules\fidelityfx.rs:284:        code
+  crates\victory-hle\src\modules\fidelityfx.rs:285:    } else {
+  crates\victory-hle\src\modules\fidelityfx.rs:286:        call(desc)
+  crates\victory-hle\src\modules\fidelityfx.rs:287:    };
+  crates\victory-hle\src\modules\fidelityfx.rs:288:    if code != OK || context.is_null() {
+  crates\victory-hle\src\modules\fidelityfx.rs:289:        // Frame generation without DLSS leaves the upscaling to the
+ title's
+  crates\victory-hle\src\modules\fidelityfx.rs:292:            tracing::error!(
+  crates\victory-hle\src\modules\fidelityfx.rs:293:                code,
+  crates\victory-hle\src\modules\fidelityfx.rs:294:                max_render = ?asked.max_render,
+  crates\victory-hle\src\modules\fidelityfx.rs:295:                max_output = ?asked.max_output,
+> crates\victory-hle\src\modules\fidelityfx.rs:296:                "FidelityFX: the title's own upscaler was not made a
+t these sizes (its shipping FSR4 takes 1280x720 or 1920x1080 in, 1920x1080 out): with frame generation at another outpu
+t size, set VICTORY_DLSS=1 as well; the title fails at its first upscaling without an upscaler"
+  crates\victory-hle\src\modules\fidelityfx.rs:297:            );
+  crates\victory-hle\src\modules\fidelityfx.rs:298:        }
+  crates\victory-hle\src\modules\fidelityfx.rs:299:        return code;
+  crates\victory-hle\src\modules\fidelityfx.rs:300:    }
+  crates\victory-hle\src\modules\fidelityfx.rs:301:    // SAFETY: the context was made.
+  crates\victory-hle\src\modules\fidelityfx.rs:302:    let handle = unsafe { *context } as usize;
+  crates\victory-hle\src\modules\fidelityfx.rs:303:    let created = Created { flags: asked.flags, max_render: asked.ma
+x_render, max_output: asked.max_output, clamped };
+  crates\victory-hle\src\modules\fidelityfx.rs:305:        context = format_args!("{handle:#x}"),
+  crates\victory-hle\src\modules\fidelityfx.rs:306:        flags = format_args!("{:#x}", created.flags),
+  crates\victory-hle\src\modules\fidelityfx.rs:307:        max_render = ?created.max_render,
+  crates\victory-hle\src\modules\fidelityfx.rs:308:        max_output = ?created.max_output,
+> crates\victory-hle\src\modules\fidelityfx.rs:309:        "FidelityFX: the title made its upscaler"
+  crates\victory-hle\src\modules\fidelityfx.rs:310:    );
+  crates\victory-hle\src\modules\fidelityfx.rs:311:    contexts(|c| c.insert(handle, created));
+  crates\victory-hle\src\modules\fidelityfx.rs:312:    code
+  crates\victory-hle\src\modules\fidelityfx.rs:313:}
+  crates\victory-hle\src\modules\fidelityfx.rs:314:
+> crates\victory-hle\src\modules\fidelityfx.rs:315:extern "C" fn ffxDestroyContext(context: *mut *mut c_void, memory: *
+const c_void) -> u32 {
+  crates\victory-hle\src\modules\fidelityfx.rs:316:    if !context.is_null() {
+  crates\victory-hle\src\modules\fidelityfx.rs:317:        // SAFETY: the title passes its live context pointer.
+  crates\victory-hle\src\modules\fidelityfx.rs:318:        let handle = unsafe { *context as usize };
+  crates\victory-hle\src\modules\fidelityfx.rs:319:        if streamline::fsr4::has_context(handle) {
+  crates\victory-hle\src\modules\fidelityfx.rs:320:            // SAFETY: the handle was created and registered by the
+PC FSR4 provider.
+  crates\victory-hle\src\modules\fidelityfx.rs:321:            let code = unsafe { streamline::fsr4::destroy_context(co
+ntext) };
+  crates\victory-hle\src\modules\fidelityfx.rs:322:            if code == OK {
+  crates\victory-hle\src\modules\fidelityfx.rs:330:    if !context.is_null() {
+  crates\victory-hle\src\modules\fidelityfx.rs:331:        // SAFETY: the title passes its context.
+  crates\victory-hle\src\modules\fidelityfx.rs:332:        let handle = unsafe { *context } as usize;
+  crates\victory-hle\src\modules\fidelityfx.rs:333:        if contexts(|c| c.remove(&handle)).is_some() {
+> crates\victory-hle\src\modules\fidelityfx.rs:334:            streamline::upscaler_destroyed(handle);
+  crates\victory-hle\src\modules\fidelityfx.rs:335:        }
+  crates\victory-hle\src\modules\fidelityfx.rs:336:    }
+  crates\victory-hle\src\modules\fidelityfx.rs:337:    // SAFETY: the title's own function, with its arguments.
+  crates\victory-hle\src\modules\fidelityfx.rs:338:    unsafe { std::mem::transmute::<*const (), Destroy>(destroy)(cont
+ext, memory) }
+  crates\victory-hle\src\modules\fidelityfx.rs:339:}
+  crates\victory-hle\src\modules\fidelityfx.rs:340:
+> crates\victory-hle\src\modules\fidelityfx.rs:341:extern "C" fn ffxConfigure(context: *mut *mut c_void, desc: *mut Hea
+der) -> u32 {
+> crates\victory-hle\src\modules\fidelityfx.rs:342:    if streamline::fsr4::serving() {
+> crates\victory-hle\src\modules\fidelityfx.rs:343:        // SAFETY: FSR4 is an exclusive upscaler path and this impor
+t belongs
+  crates\victory-hle\src\modules\fidelityfx.rs:344:        // to its PC FidelityFX API provider.
+  crates\victory-hle\src\modules\fidelityfx.rs:345:        return unsafe { streamline::fsr4::configure(context, desc.ca
+st()) };
+  crates\victory-hle\src\modules\fidelityfx.rs:346:    }
+  crates\victory-hle\src\modules\fidelityfx.rs:347:
+  crates\victory-hle\src\modules\fidelityfx.rs:348:    let Some(configure) = original(2) else { return PARAMETER };
+  crates\victory-hle\src\modules\fidelityfx.rs:349:    // SAFETY: the title's own function, with its arguments.
+  crates\victory-hle\src\modules\fidelityfx.rs:350:    unsafe { std::mem::transmute::<*const (), Call>(configure)(conte
+xt, desc) }
+  crates\victory-hle\src\modules\fidelityfx.rs:351:}
+  crates\victory-hle\src\modules\fidelityfx.rs:352:
+> crates\victory-hle\src\modules\fidelityfx.rs:353:extern "C" fn ffxQuery(context: *mut *mut c_void, desc: *mut Header)
+ -> u32 {
+> crates\victory-hle\src\modules\fidelityfx.rs:354:    if streamline::fsr4::serving() && !desc.is_null() {
+  crates\victory-hle\src\modules\fidelityfx.rs:355:        // SAFETY: the title passes a query descriptor with the comm
+on header.
+  crates\victory-hle\src\modules\fidelityfx.rs:356:        let kind = unsafe { (*desc).kind };
+  crates\victory-hle\src\modules\fidelityfx.rs:357:        let fsr4_context = !context.is_null()
+  crates\victory-hle\src\modules\fidelityfx.rs:358:            // SAFETY: context is non-null by the preceding conditio
+n.
+  crates\victory-hle\src\modules\fidelityfx.rs:359:            && unsafe { !(*context).is_null() }
+  crates\victory-hle\src\modules\fidelityfx.rs:360:            && unsafe { streamline::fsr4::has_context(*context as us
+ize) };
+  crates\victory-hle\src\modules\fidelityfx.rs:361:        if kind == 4 || fsr4_context {
+  crates\victory-hle\src\modules\fidelityfx.rs:378:    // SAFETY: the title's own function, with its arguments.
+  crates\victory-hle\src\modules\fidelityfx.rs:379:    unsafe { std::mem::transmute::<*const (), Call>(query)(context,
+desc) }
+  crates\victory-hle\src\modules\fidelityfx.rs:380:}
+  crates\victory-hle\src\modules\fidelityfx.rs:381:
+> crates\victory-hle\src\modules\fidelityfx.rs:382:extern "C" fn ffxDispatch(context: *mut *mut c_void, desc: *mut Head
+er) -> u32 {
+  crates\victory-hle\src\modules\fidelityfx.rs:383:    if !context.is_null() && unsafe { !(*context).is_null() }
+  crates\victory-hle\src\modules\fidelityfx.rs:384:        && unsafe { streamline::fsr4::has_context(*context as usize)
+ }
+  crates\victory-hle\src\modules\fidelityfx.rs:385:    {
+> crates\victory-hle\src\modules\fidelityfx.rs:386:        if desc.is_null() || unsafe { (*desc).kind } != DISPATCH_UPS
+CALE {
+  crates\victory-hle\src\modules\fidelityfx.rs:387:            return PARAMETER;
+  crates\victory-hle\src\modules\fidelityfx.rs:388:        }
+  crates\victory-hle\src\modules\fidelityfx.rs:389:        // This context was created by the PC provider and is never
+passed
+  crates\victory-hle\src\modules\fidelityfx.rs:390:        // through to the title's Xbox DLL.
+  crates\victory-hle\src\modules\fidelityfx.rs:391:        let handle = unsafe { *context as usize };
+  crates\victory-hle\src\modules\fidelityfx.rs:392:        let Some(created) = contexts(|c| c.get(&handle).copied()) el
+se {
+> crates\victory-hle\src\modules\fidelityfx.rs:393:            tracing::error!(context = format_args!("{handle:#x}"), "
+FidelityFX: FSR4 dispatch has no context metadata");
+  crates\victory-hle\src\modules\fidelityfx.rs:394:            return PARAMETER;
+  crates\victory-hle\src\modules\fidelityfx.rs:395:        };
+> crates\victory-hle\src\modules\fidelityfx.rs:396:        // SAFETY: DISPATCH_UPSCALE identifies this exact descriptor
+ layout.
+> crates\victory-hle\src\modules\fidelityfx.rs:397:        let d = unsafe { desc.cast::<DispatchUpscale>().read() };
+> crates\victory-hle\src\modules\fidelityfx.rs:398:        first_dispatch(&d, &created);
+> crates\victory-hle\src\modules\fidelityfx.rs:399:        let up = upscale(&d, &created, handle);
+> crates\victory-hle\src\modules\fidelityfx.rs:400:        return streamline::fsr4::dispatch(&up);
+  crates\victory-hle\src\modules\fidelityfx.rs:401:    }
+  crates\victory-hle\src\modules\fidelityfx.rs:402:
+> crates\victory-hle\src\modules\fidelityfx.rs:403:    let Some(dispatch) = original(4) else { return PARAMETER };
+  crates\victory-hle\src\modules\fidelityfx.rs:404:    // SAFETY: the title's own function, with its arguments.
+> crates\victory-hle\src\modules\fidelityfx.rs:405:    let own = || unsafe { std::mem::transmute::<*const (), Call>(dis
+patch)(context, desc) };
+  crates\victory-hle\src\modules\fidelityfx.rs:406:    if context.is_null() || desc.is_null() {
+  crates\victory-hle\src\modules\fidelityfx.rs:407:        return own();
+  crates\victory-hle\src\modules\fidelityfx.rs:408:    }
+  crates\victory-hle\src\modules\fidelityfx.rs:409:    // SAFETY: the title passes a description and its context.
+  crates\victory-hle\src\modules\fidelityfx.rs:410:    let (kind, handle) = unsafe { ((*desc).kind, *context as usize)
+};
+> crates\victory-hle\src\modules\fidelityfx.rs:411:    if kind != DISPATCH_UPSCALE {
+  crates\victory-hle\src\modules\fidelityfx.rs:412:        return own();
+  crates\victory-hle\src\modules\fidelityfx.rs:413:    }
+  crates\victory-hle\src\modules\fidelityfx.rs:414:    let Some(created) = contexts(|c| c.get(&handle).copied()) else {
+> crates\victory-hle\src\modules\fidelityfx.rs:415:        once!(warn, "FidelityFX: an upscale dispatch on a context we
+ did not see made; the title's own runs");
+  crates\victory-hle\src\modules\fidelityfx.rs:416:        return own();
+  crates\victory-hle\src\modules\fidelityfx.rs:417:    };
+  crates\victory-hle\src\modules\fidelityfx.rs:418:    // SAFETY: an upscaling, by its type.
+> crates\victory-hle\src\modules\fidelityfx.rs:419:    let d = unsafe { desc.cast::<DispatchUpscale>().read() };
+> crates\victory-hle\src\modules\fidelityfx.rs:420:    first_dispatch(&d, &created);
+> crates\victory-hle\src\modules\fidelityfx.rs:421:    let up = upscale(&d, &created, handle);
+> crates\victory-hle\src\modules\fidelityfx.rs:422:    match streamline::upscale(&up) {
+  crates\victory-hle\src\modules\fidelityfx.rs:423:        Taken::Dlss => OK,
+  crates\victory-hle\src\modules\fidelityfx.rs:424:        Taken::Noted => own(),
+  crates\victory-hle\src\modules\fidelityfx.rs:425:        Taken::No(why) if created.clamped => {
+  crates\victory-hle\src\modules\fidelityfx.rs:426:            // The title's FidelityFX on a context made for 1080p at
+ the
+  crates\victory-hle\src\modules\fidelityfx.rs:427:            // output size asked would read past its tables: no upsc
+aling
+  crates\victory-hle\src\modules\fidelityfx.rs:428:            // this frame (the output keeps the last one) rather tha
+n that.
+  crates\victory-hle\src\modules\fidelityfx.rs:429:            refused(why);
+  crates\victory-hle\src\modules\fidelityfx.rs:447:        tracing::warn!("FidelityFX: the title's own upscaling runs:
+{why}");
+  crates\victory-hle\src\modules\fidelityfx.rs:448:    }
+  crates\victory-hle\src\modules\fidelityfx.rs:449:}
+  crates\victory-hle\src\modules\fidelityfx.rs:450:
+> crates\victory-hle\src\modules\fidelityfx.rs:451:/// The first upscale dispatch, all of it.
+> crates\victory-hle\src\modules\fidelityfx.rs:452:fn first_dispatch(d: &DispatchUpscale, created: &Created) {
+  crates\victory-hle\src\modules\fidelityfx.rs:453:    once!(
+  crates\victory-hle\src\modules\fidelityfx.rs:454:        info,
+  crates\victory-hle\src\modules\fidelityfx.rs:455:        render = ?d.render_size,
+> crates\victory-hle\src\modules\fidelityfx.rs:456:        output = ?d.upscale_size,
+  crates\victory-hle\src\modules\fidelityfx.rs:457:        max_render = ?created.max_render,
+  crates\victory-hle\src\modules\fidelityfx.rs:458:        max_output = ?created.max_output,
+  crates\victory-hle\src\modules\fidelityfx.rs:459:        create_flags = format_args!("{:#x}", created.flags),
+  crates\victory-hle\src\modules\fidelityfx.rs:460:        flags = format_args!("{:#x}", d.flags),
+  crates\victory-hle\src\modules\fidelityfx.rs:461:        jitter = ?d.jitter,
+  crates\victory-hle\src\modules\fidelityfx.rs:462:        motion_vector_scale = ?d.motion_scale,
+  crates\victory-hle\src\modules\fidelityfx.rs:463:        near = d.camera_near,
+  crates\victory-hle\src\modules\fidelityfx.rs:467:        pre_exposure = d.pre_exposure,
+  crates\victory-hle\src\modules\fidelityfx.rs:468:        reset = d.reset != 0,
+  crates\victory-hle\src\modules\fidelityfx.rs:469:        sharpening = d.enable_sharpening != 0,
+  crates\victory-hle\src\modules\fidelityfx.rs:470:        resources = ?d.resources.iter().map(|r| (r.resource as usize
+ != 0, r.description[1], r.description[2], r.description[3], r.state)).collect::<Vec<_>>(),
+> crates\victory-hle\src\modules\fidelityfx.rs:471:        "FidelityFX: the title's first upscale dispatch (resources:
+present, format, width, height, state)"
+  crates\victory-hle\src\modules\fidelityfx.rs:472:    );
+  crates\victory-hle\src\modules\fidelityfx.rs:473:}
+  crates\victory-hle\src\modules\fidelityfx.rs:474:
+  crates\victory-hle\src\modules\fidelityfx.rs:475:/// An upscaling in `victory_gpu::streamline`'s terms. The output si
+ze is the
+> crates\victory-hle\src\modules\fidelityfx.rs:476:/// context's largest when the dispatch names none (as FidelityFX re
+ads it).
+> crates\victory-hle\src\modules\fidelityfx.rs:477:fn upscale(d: &DispatchUpscale, created: &Created, context: usize) -
+> Upscale {
+> crates\victory-hle\src\modules\fidelityfx.rs:478:    let output = if d.upscale_size == [0, 0] { created.max_output }
+else { d.upscale_size };
+> crates\victory-hle\src\modules\fidelityfx.rs:479:    Upscale {
+  crates\victory-hle\src\modules\fidelityfx.rs:480:        context,
+  crates\victory-hle\src\modules\fidelityfx.rs:481:        list: d.list.cast::<Object>().cast_const(),
+  crates\victory-hle\src\modules\fidelityfx.rs:482:        resources: d.resources.map(|r| (r.resource.cast::<Object>().
+cast_const(), r.state)),
+  crates\victory-hle\src\modules\fidelityfx.rs:483:        camera: Camera {
+  crates\victory-hle\src\modules\fidelityfx.rs:484:            jitter: d.jitter,
+  crates\victory-hle\src\modules\fidelityfx.rs:485:            motion_scale: d.motion_scale,
+  crates\victory-hle\src\modules\fidelityfx.rs:486:            render: d.render_size,
+  crates\victory-hle\src\modules\fidelityfx.rs:495:        frame_ms: d.frame_time_delta,
+  crates\victory-hle\src\modules\fidelityfx.rs:496:        enable_sharpening: d.enable_sharpening != 0,
+  crates\victory-hle\src\modules\fidelityfx.rs:497:        sharpness: d.sharpness,
+  crates\victory-hle\src\modules\fidelityfx.rs:498:        view_space_to_meters_factor: d.view_space_to_meters_factor,
+> crates\victory-hle\src\modules\fidelityfx.rs:499:        dispatch_flags: d.flags,
+  crates\victory-hle\src\modules\fidelityfx.rs:500:    }
+  crates\victory-hle\src\modules\fidelityfx.rs:501:}
+  crates\victory-hle\src\modules\fidelityfx.rs:502:
+  crates\victory-hle\src\modules\fidelityfx.rs:503:#[cfg(test)]
+  crates\victory-hle\src\modules\fidelityfx.rs:504:mod tests {
+  crates\victory-hle\src\modules\fidelityfx.rs:505:    use super::*;
+  crates\victory-hle\src\modules\fidelityfx.rs:506:    use std::mem::offset_of;
+  crates\victory-hle\src\modules\fidelityfx.rs:507:    use std::ptr::null_mut;
+  crates\victory-hle\src\modules\fidelityfx.rs:508:
+  crates\victory-hle\src\modules\fidelityfx.rs:509:    #[test]
+  crates\victory-hle\src\modules\fidelityfx.rs:510:    fn descriptions_lay_out_as_the_sdk() {
+> crates\victory-hle\src\modules\fidelityfx.rs:511:        assert_eq!(offset_of!(CreateUpscale, flags), 0x10);
+> crates\victory-hle\src\modules\fidelityfx.rs:512:        assert_eq!(offset_of!(CreateUpscale, max_output), 0x1c);
+  crates\victory-hle\src\modules\fidelityfx.rs:513:        assert_eq!(offset_of!(Resource, state), 0x28);
+> crates\victory-hle\src\modules\fidelityfx.rs:514:        assert_eq!(offset_of!(DispatchUpscale, list), 0x10);
+> crates\victory-hle\src\modules\fidelityfx.rs:515:        assert_eq!(offset_of!(DispatchUpscale, resources), 0x18);
+> crates\victory-hle\src\modules\fidelityfx.rs:516:        assert_eq!(offset_of!(DispatchUpscale, jitter), 0x168);
+> crates\victory-hle\src\modules\fidelityfx.rs:517:        assert_eq!(offset_of!(DispatchUpscale, render_size), 0x178);
+> crates\victory-hle\src\modules\fidelityfx.rs:518:        assert_eq!(offset_of!(DispatchUpscale, upscale_size), 0x180)
+;
+> crates\victory-hle\src\modules\fidelityfx.rs:519:        assert_eq!(offset_of!(DispatchUpscale, enable_sharpening), 0
+x188);
+> crates\victory-hle\src\modules\fidelityfx.rs:520:        assert_eq!(offset_of!(DispatchUpscale, frame_time_delta), 0x
+190);
+> crates\victory-hle\src\modules\fidelityfx.rs:521:        assert_eq!(offset_of!(DispatchUpscale, reset), 0x198);
+> crates\victory-hle\src\modules\fidelityfx.rs:522:        assert_eq!(offset_of!(DispatchUpscale, camera_near), 0x19c);
+> crates\victory-hle\src\modules\fidelityfx.rs:523:        assert_eq!(offset_of!(DispatchUpscale, flags), 0x1ac);
+  crates\victory-hle\src\modules\fidelityfx.rs:524:    }
+  crates\victory-hle\src\modules\fidelityfx.rs:525:
+  crates\victory-hle\src\modules\fidelityfx.rs:526:    fn resource(at: usize, state: u32) -> Resource {
+  crates\victory-hle\src\modules\fidelityfx.rs:527:        Resource { resource: at as *mut c_void, description: [1, 10,
+ 2560, 1440, 1, 1, 0, 0], state }
+  crates\victory-hle\src\modules\fidelityfx.rs:528:    }
+  crates\victory-hle\src\modules\fidelityfx.rs:529:
+> crates\victory-hle\src\modules\fidelityfx.rs:530:    fn dispatch(output: [u32; 2]) -> DispatchUpscale {
+> crates\victory-hle\src\modules\fidelityfx.rs:531:        DispatchUpscale {
+> crates\victory-hle\src\modules\fidelityfx.rs:532:            header: Header { kind: DISPATCH_UPSCALE, next: null_mut(
+) },
+  crates\victory-hle\src\modules\fidelityfx.rs:533:            list: 0x1000 as *mut c_void,
+  crates\victory-hle\src\modules\fidelityfx.rs:534:            resources: [
+  crates\victory-hle\src\modules\fidelityfx.rs:535:                resource(0x10, 0xc),
+  crates\victory-hle\src\modules\fidelityfx.rs:536:                resource(0x20, 0xc),
+  crates\victory-hle\src\modules\fidelityfx.rs:537:                resource(0x30, 0xc),
+  crates\victory-hle\src\modules\fidelityfx.rs:538:                resource(0, 0),
+  crates\victory-hle\src\modules\fidelityfx.rs:539:                resource(0x50, 0xc),
+  crates\victory-hle\src\modules\fidelityfx.rs:542:            ],
+  crates\victory-hle\src\modules\fidelityfx.rs:543:            jitter: [0.25, -0.125],
+  crates\victory-hle\src\modules\fidelityfx.rs:544:            motion_scale: [1706.0, 960.0],
+  crates\victory-hle\src\modules\fidelityfx.rs:545:            render_size: [1706, 960],
+> crates\victory-hle\src\modules\fidelityfx.rs:546:            upscale_size: output,
+  crates\victory-hle\src\modules\fidelityfx.rs:547:            enable_sharpening: 0,
+  crates\victory-hle\src\modules\fidelityfx.rs:548:            sharpness: 0.0,
+  crates\victory-hle\src\modules\fidelityfx.rs:549:            frame_time_delta: 33.3,
+  crates\victory-hle\src\modules\fidelityfx.rs:550:            pre_exposure: 1.5,
+  crates\victory-hle\src\modules\fidelityfx.rs:551:            reset: 1,
+  crates\victory-hle\src\modules\fidelityfx.rs:552:            camera_near: 0.1,
+  crates\victory-hle\src\modules\fidelityfx.rs:553:            camera_far: 5000.0,
+  crates\victory-hle\src\modules\fidelityfx.rs:556:            flags: 0,
+  crates\victory-hle\src\modules\fidelityfx.rs:557:        }
+  crates\victory-hle\src\modules\fidelityfx.rs:558:    }
+  crates\victory-hle\src\modules\fidelityfx.rs:559:
+> crates\victory-hle\src\modules\fidelityfx.rs:560:    /// A dispatch reads as the upscaling it names; without an outpu
+t size
+  crates\victory-hle\src\modules\fidelityfx.rs:561:    /// the context's largest is the output.
+  crates\victory-hle\src\modules\fidelityfx.rs:562:    #[test]
+> crates\victory-hle\src\modules\fidelityfx.rs:563:    fn a_dispatch_reads_as_its_upscaling() {
+  crates\victory-hle\src\modules\fidelityfx.rs:564:        let created = Created { flags: 0x29, max_render: [2560, 1440
+], max_output: [2560, 1440], clamped: false };
+> crates\victory-hle\src\modules\fidelityfx.rs:565:        let up = upscale(&dispatch([2560, 1440]), &created, 0xabc);
+  crates\victory-hle\src\modules\fidelityfx.rs:566:        assert_eq!(up.context, 0xabc);
+  crates\victory-hle\src\modules\fidelityfx.rs:567:        assert_eq!(up.list as usize, 0x1000);
+  crates\victory-hle\src\modules\fidelityfx.rs:568:        assert_eq!(up.resources[streamline::COLOUR], (0x10 as *const
+ Object, 0xc));
+  crates\victory-hle\src\modules\fidelityfx.rs:569:        assert_eq!(up.resources[streamline::EXPOSURE].0 as usize, 0)
+;
+  crates\victory-hle\src\modules\fidelityfx.rs:570:        assert_eq!(up.resources[streamline::OUTPUT], (0x70 as *const
+ Object, 0x2));
+  crates\victory-hle\src\modules\fidelityfx.rs:571:        assert_eq!(up.camera.render, [1706, 960]);
+  crates\victory-hle\src\modules\fidelityfx.rs:572:        assert_eq!(up.camera.output, [2560, 1440]);
+  crates\victory-hle\src\modules\fidelityfx.rs:573:        assert_eq!(up.camera.flags, 0x29);
+  crates\victory-hle\src\modules\fidelityfx.rs:574:        assert!(up.camera.reset && up.camera.depth_inverted());
+  crates\victory-hle\src\modules\fidelityfx.rs:575:        assert_eq!((up.pre_exposure, up.frame_ms), (1.5, 33.3));
+> crates\victory-hle\src\modules\fidelityfx.rs:576:        let up = upscale(&dispatch([0, 0]), &Created { max_output: [
+1920, 1080], ..created }, 0);
+  crates\victory-hle\src\modules\fidelityfx.rs:577:        assert_eq!(up.camera.output, [1920, 1080]);
+  crates\victory-hle\src\modules\fidelityfx.rs:578:    }
+  crates\victory-hle\src\modules\fidelityfx.rs:579:
+  crates\victory-hle\src\modules\fidelityfx.rs:580:    /// A context at other sizes than the shipping FSR4's is made at
+ those
+  crates\victory-hle\src\modules\fidelityfx.rs:581:    /// (1280x720 in, 1920x1080 out); one at them is left as it is.
+  crates\victory-hle\src\modules\fidelityfx.rs:582:    #[test]
+  crates\victory-hle\src\modules\fidelityfx.rs:583:    fn contexts_are_made_at_the_shipping_sizes() {
+  crates\victory-hle\src\modules\fidelityfx.rs:605:    fn without_streamline_the_titles_own_binds() {
+  crates\victory-hle\src\modules\fidelityfx.rs:606:        let name = |n: &str| ImportSymbol::Name { hint: 0, name: n.i
+nto() };
+  crates\victory-hle\src\modules\fidelityfx.rs:607:        let interposed = Interpose { inner: &Fixed };
+  crates\victory-hle\src\modules\fidelityfx.rs:608:        assert_eq!(
+> crates\victory-hle\src\modules\fidelityfx.rs:609:            interposed.resolve("AMD_FIDELITYFX_LOADER_XBOX.DLL", &na
+me("ffxDispatch")),
+  crates\victory-hle\src\modules\fidelityfx.rs:610:            Resolution::Found { address: 0x1234, provenance: Provena
+nce::Title }
+  crates\victory-hle\src\modules\fidelityfx.rs:611:        );
+> crates\victory-hle\src\modules\fidelityfx.rs:612:        assert_eq!(interposed.resolve("other.dll", &name("ffxDispatc
+h")), Resolution::Missing);
+  crates\victory-hle\src\modules\fidelityfx.rs:613:        assert_eq!(interpose("ffxGetVersion", 1), None);
+  crates\victory-hle\src\modules\fidelityfx.rs:614:        assert!(interpose("ffxQuery", 0x5678).is_some());
+  crates\victory-hle\src\modules\fidelityfx.rs:615:        assert_eq!(original(3), Some(0x5678 as *const ()));
+  crates\victory-hle\src\modules\fidelityfx.rs:616:        ORIGINALS[3].store(0, Relaxed);
+  crates\victory-hle\src\modules\fidelityfx.rs:617:    }
+  crates\victory-hle\src\modules\fidelityfx.rs:618:}
+
+========== C:\Users\yigit\AppData\Local\AmericasLauncher\sources\nvidia\apps\victory\src\run.rs ==========
+  apps\victory\src\run.rs:120:    // A title that relaunched itself: the old process must be gone first.
+  apps\victory\src\run.rs:121:    victory_hle::modules::lifecycle::wait_for_previous();
+  apps\victory\src\run.rs:122:    let cfg = victory_core::Config::load()?;
+  apps\victory\src\run.rs:123:    // DLSS, frame generation and PC FSR4 use the title's FidelityFX render
+> apps\victory\src\run.rs:124:    // path (`native_1440p::prepare_upscaler`); FSR4 dispatches through the
+  apps\victory\src\run.rs:125:    // AMD PC/DX12 provider on Victory's host device.
+  apps\victory\src\run.rs:126:    let mut asked = victory_hle::streamline::Asked::from_env().map_err(anyhow::Error::msg
+)?;
+  apps\victory\src\run.rs:127:    asked.series_s = matches!(console, Console::SeriesS);
+  apps\victory\src\run.rs:128:    let available = victory_hle::streamline::init(&asked);
+  apps\victory\src\run.rs:129:    // `VICTORY_FSR_PATH=1`: the title's FidelityFX path at VICTORY_DLSS_MODE's
+  apps\victory\src\run.rs:130:    // scale with its own FidelityFX upscaling (no Streamline): DLSS's
+  apps\victory\src\run.rs:131:    // comparison, and on Series X what that path alone looks like.
+  apps\victory\src\run.rs:132:    let fsr_path = std::env::var_os("VICTORY_FSR_PATH").is_some_and(|v| v == "1");
+  apps\victory\src\run.rs:133:    // (FSR 3 frame generation reads the upscaling's inputs as DLSS Frame
+  apps\victory\src\run.rs:134:    // Generation does: the title renders through its FidelityFX path too.)
+> apps\victory\src\run.rs:135:    let upscaler = (available.dlss || available.framegen || available.fsr_framegen || ava
+ilable.fsr4_upscaler || fsr_path).then_some(asked.mode);
+  apps\victory\src\run.rs:136:    // What this card does for frame generation (also on the picture for the first second
+s).
+  apps\victory\src\run.rs:137:    for (i, line) in victory_hle::streamline::notice_at_start().iter().enumerate() {
+  apps\victory\src\run.rs:138:        println!("{}{line}", if i == 0 { "frame gen      " } else { "               " });
+  apps\victory\src\run.rs:139:    }
+> apps\victory\src\run.rs:140:    if available.fsr4_upscaler {
+  apps\victory\src\run.rs:141:        println!("upscaling      AMD FSR 4.1.2 PC/DX12 ({})", asked.mode.name());
+  apps\victory\src\run.rs:142:    }
+  apps\victory\src\run.rs:143:    if fsr_path && !asked.any() {
+  apps\victory\src\run.rs:144:        println!("upscaling      the title's own FidelityFX at the {} scale (VICTORY_FSR_
+PATH=1)", asked.mode.name());
+  apps\victory\src\run.rs:145:    }
+  apps\victory\src\run.rs:146:    if asked.any() {
+  apps\victory\src\run.rs:147:        println!(
+  apps\victory\src\run.rs:148:            "upscaling      DLSS {}, frame generation {}{}",
+  apps\victory\src\run.rs:149:            if available.dlss { "on" } else if asked.dlss { "asked, not available" } else
+ { "off" },
+  apps\victory\src\run.rs:150:            if available.framegen { "on" } else if asked.framegen { "asked, not available
+" } else { "off" },
+> apps\victory\src\run.rs:151:            upscaler.map(|m| format!(", scene at the {} scale ({})", m.name(), m.scale())
+).unwrap_or_default()
+  apps\victory\src\run.rs:152:        );
+  apps\victory\src\run.rs:153:    }
+  apps\victory\src\run.rs:154:    // A folder in place of the executable: the title's executable in it (reading a folde
+r
+  apps\victory\src\run.rs:155:    // as a file fails with "Access is denied", which says nothing of the mistake).
+  apps\victory\src\run.rs:156:    let found = title_executable(exe)?;
+  apps\victory\src\run.rs:157:    let exe = found.as_path();
+  apps\victory\src\run.rs:158:    let original = std::fs::read(exe).with_context(|| format!("reading {}", exe.display()
+))?;
+  apps\victory\src\run.rs:168:    let render_1080p = std::env::var("VICTORY_RENDER_1080P").as_deref() == Ok("1");
+  apps\victory\src\run.rs:169:    let native_1440p = render_1080p || std::env::var("VICTORY_NATIVE_1440P").as_deref() =
+= Ok("1");
+  apps\victory\src\run.rs:170:    let images = if native_1440p {
+  apps\victory\src\run.rs:171:        anyhow::ensure!(matches!(console, Console::SeriesX), "1440p output needs the Seri
+es X profile");
+> apps\victory\src\run.rs:172:        if upscaler.is_some() && render_1080p {
+  apps\victory\src\run.rs:173:            println!("display        VICTORY_RENDER_1080P is left out: VICTORY_DLSS_MODE
+sets the scene's size");
+  apps\victory\src\run.rs:174:        }
+> apps\victory\src\run.rs:175:        let (w, h) = native_1440p::prepare(&mut prepared, render_1080p && upscaler.is_non
+e())
+  apps\victory\src\run.rs:176:            .map_err(|e| if victory_game::identify(&hash).is_some() { e } else { e.contex
+t(changed_copy(exe)) })?;
+  apps\victory\src\run.rs:177:        // SAFETY: nothing else runs yet; the title and the display mode list
+  apps\victory\src\run.rs:178:        // read these later.
+  apps\victory\src\run.rs:179:        unsafe {
+  apps\victory\src\run.rs:180:            std::env::set_var("VICTORY_DISPLAY_MODE", format!("{}x{}", native_1440p::WIDT
+H, native_1440p::HEIGHT));
+  apps\victory\src\run.rs:181:            std::env::set_var("VICTORY_NATIVE_1440P", "1");
+  apps\victory\src\run.rs:182:        }
+> apps\victory\src\run.rs:183:        match upscaler.map(|mode| (mode, native_1440p::prepare_upscaler(&mut prepared, mo
+de))) {
+  apps\victory\src\run.rs:184:            Some((mode, Ok(()))) => {
+  apps\victory\src\run.rs:185:                let [rw, rh] = mode.render_size([native_1440p::WIDTH, native_1440p::HEIGH
+T]);
+  apps\victory\src\run.rs:186:                println!(
+  apps\victory\src\run.rs:187:                    "display        {}x{} SDR, scene {rw}x{rh} through the title's Fideli
+tyFX path ({})",
+  apps\victory\src\run.rs:188:                    native_1440p::WIDTH,
+  apps\victory\src\run.rs:189:                    native_1440p::HEIGHT,
+  apps\victory\src\run.rs:190:                    mode.name()
+  apps\victory\src\run.rs:191:                );
+> apps\victory\src\run.rs:192:                cfg.cache_subdir(&format!("images/native-1440p-upscaler-{}-sdr", mode.nam
+e()))?
+  apps\victory\src\run.rs:193:            }
+  apps\victory\src\run.rs:194:            other => {
+  apps\victory\src\run.rs:195:                if let Some((_, Err(e))) = other {
+  apps\victory\src\run.rs:196:                    println!("upscaling      the title's FidelityFX path was not patched
+in: {e:#}");
+  apps\victory\src\run.rs:197:                }
+  apps\victory\src\run.rs:198:                println!("display        {}x{} SDR, scene {w}x{h}", native_1440p::WIDTH,
+native_1440p::HEIGHT);
+  apps\victory\src\run.rs:199:                cfg.cache_subdir(if render_1080p { "images/1080p-to-1440p-sdr" } else { "
+images/native-1440p-sdr" })?
+  apps\victory\src\run.rs:200:            }
+  apps\victory\src\run.rs:201:        }
+> apps\victory\src\run.rs:202:    } else if let Some(mode) = upscaler {
+> apps\victory\src\run.rs:203:        match native_1440p::prepare_upscaler(&mut prepared, mode) {
+  apps\victory\src\run.rs:204:            Ok(()) => {
+  apps\victory\src\run.rs:205:                println!("display        the title's output, scene at {} of it through it
+s FidelityFX path ({})", mode.scale(), mode.name());
+> apps\victory\src\run.rs:206:                cfg.cache_subdir(&format!("images/upscaler-{}", mode.name()))?
+  apps\victory\src\run.rs:207:            }
+  apps\victory\src\run.rs:208:            Err(e) => {
+  apps\victory\src\run.rs:209:                println!("upscaling      the title's FidelityFX path was not patched in:
+{e:#}");
+  apps\victory\src\run.rs:210:                cfg.cache_subdir("images")?
+  apps\victory\src\run.rs:211:            }
+  apps\victory\src\run.rs:212:        }
+  apps\victory\src\run.rs:213:    } else {
+  apps\victory\src\run.rs:534:    absent
+  apps\victory\src\run.rs:535:}
+  apps\victory\src\run.rs:536:
+  apps\victory\src\run.rs:537:/// Title DLLs the title loads itself (`LoadLibrary`) that nothing imports,
+> apps\victory\src\run.rs:538:/// e.g. The title's upscaler behind its FidelityFX loader.
+  apps\victory\src\run.rs:539:#[cfg(windows)]
+  apps\victory\src\run.rs:540:struct LateDlls {
+  apps\victory\src\run.rs:541:    host: victory_hle::HostPolicy,
+  apps\victory\src\run.rs:542:    title_dir: std::path::PathBuf,
+  apps\victory\src\run.rs:543:    cache_dir: std::path::PathBuf,
+  apps\victory\src\run.rs:544:    policy: victory_loader::UnimplementedPolicy,
+  apps\victory\src\run.rs:545:    /// Every title DLL mapped so far, to bind new ones against.
+
+========== FSR4 MODULUNUN BAŞI ==========
+    1: //! AMD FidelityFX SDK 4.1.2 upscaler API loader and context lifetime.
+    2: //! The effect DLL is loaded before the API loader. Contexts use the shared
+    3: //! host D3D12 device; their chained create descriptors stay alive until destroy.
+    4:
+    5: use std::collections::HashMap;
+    6: use std::ffi::{CStr, c_void};
+    7: use std::path::Path;
+    8: use std::sync::atomic::{AtomicU32, Ordering};
+    9: use std::sync::{Arc, Mutex, OnceLock};
+   10:
+   11: use windows::Win32::Graphics::Direct3D12::ID3D12Device;
+   12: use windows::core::Interface;
+   13:
+   14: use super::{Library, Upscale, plan, COLOUR, DEPTH, MOTION, OUTPUT};
+   15: use super::fsr::Resource;
+   16:
+   17: const LOADER: &str = "amd_fidelityfx_loader_dx12.dll";
+   18: const UPSCALER: &str = "amd_fidelityfx_upscaler_dx12.dll";
+   19:
+   20: const OK: u32 = 0;
+   21: const ERROR: u32 = 1;
+   22: const ERROR_PARAMETER: u32 = 6;
+   23:
+   24: const CREATE_BACKEND_DX12: u64 = 0x0000_0002;
+   25: const CREATE_UPSCALE: u64 = 0x0001_0000;
+   26: const CREATE_UPSCALE_VERSION: u64 = 0x0001_000b;
+   27: const DISPATCH_UPSCALE: u64 = 0x0001_0001;
+   28: const UPSCALER_VERSION: u32 = (4 << 22) | (1 << 12) | 2;
+   29:
+   30: #[repr(C)]
+   31: #[derive(Clone, Copy)]
+   32: struct Header {
+   33:     kind: u64,
+   34:     next: *mut Header,
+   35: }
+   36:
+   37: impl Header {
+   38:     fn new(kind: u64) -> Self {
+   39:         Self { kind, next: std::ptr::null_mut() }
+   40:     }
+   41: }
+   42:
+   43: #[repr(C)]
+   44: #[derive(Clone, Copy)]
+   45: struct Dims {
+   46:     width: u32,
+   47:     height: u32,
+   48: }
+   49:
+   50: impl From<[u32; 2]> for Dims {
+   51:     fn from([width, height]: [u32; 2]) -> Self {
+   52:         Self { width, height }
+   53:     }
+   54: }
+   55:
+   56: #[repr(C)]
+   57: struct CreateUpscale {
+   58:     header: Header,
+   59:     flags: u32,
+   60:     max_render: Dims,
+   61:     max_upscale: Dims,
+   62:     message: usize,
+   63: }
+   64:
+   65: #[repr(C)]
+   66: struct Version {
+   67:     header: Header,
+   68:     version: u32,
+   69: }
+   70:
+   71: #[repr(C)]
+   72: struct CreateBackendDX12 {
+   73:     header: Header,
+   74:     device: *mut c_void,
+   75: }
+   76:
+   77: #[repr(C)]
+   78: #[derive(Clone, Copy)]
+   79: struct Float2 {
+   80:     x: f32,
+   81:     y: f32,
+   82: }
+   83:
+   84: impl From<[f32; 2]> for Float2 {
+   85:     fn from([x, y]: [f32; 2]) -> Self {
+   86:         Self { x, y }
+   87:     }
+   88: }
+   89:
+   90: /// The SDK's `ffxDispatchDescUpscale` ABI (ffx_upscale.h).
+   91: #[repr(C)]
+   92: struct DispatchUpscale {
+   93:     header: Header,
+   94:     command_list: *mut c_void,
+   95:     resources: [Resource; 7],
+   96:     jitter: Float2,
+   97:     motion_scale: Float2,
+   98:     render_size: Dims,
+   99:     upscale_size: Dims,
+  100:     enable_sharpening: u8,
+  101:     sharpness: f32,
+  102:     frame_time_delta: f32,
+  103:     pre_exposure: f32,
+  104:     reset: u8,
+  105:     camera_near: f32,
+  106:     camera_far: f32,
+  107:     camera_fov_angle_vertical: f32,
+  108:     view_space_to_meters_factor: f32,
+  109:     flags: u32,
+  110: }
+  111:
+  112: type Create = unsafe extern "C" fn(*mut *mut c_void, *mut Header, *const c_void) -> u32;
+  113: type Destroy = unsafe extern "C" fn(*mut *mut c_void, *const c_void) -> u32;
+  114: type Configure = unsafe extern "C" fn(*mut *mut c_void, *const Header) -> u32;
+  115: type Query = unsafe extern "C" fn(*mut *mut c_void, *mut Header) -> u32;
+  116: type Dispatch = unsafe extern "C" fn(*mut *mut c_void, *const Header) -> u32;
+  117:
+  118: struct Ffx {
+  119:     create: Create,
+  120:     destroy: Destroy,
+  121:     configure: Configure,
+  122:     query: Query,
+  123:     dispatch: Dispatch,
+  124:     _loader: Library,
+  125:     _upscaler: Library,
+  126: }
+  127:
+  128: static FFX: OnceLock<Ffx> = OnceLock::new();
+  129:
+  130: /// AMD documents that pointers in the create descriptor chain must remain
+  131: /// valid until ffxDestroyContext. The boxes keep each descriptor at a stable
+  132: /// address; the device clone keeps the backend's ID3D12Device alive as well.
+  133: struct ContextLifetime {
+  134:     _create: Box<CreateUpscale>,
+  135:     _version: Box<Version>,
+  136:     _backend: Box<CreateBackendDX12>,
+  137:     _device: ID3D12Device,
+  138: }
+  139:
+  140: // SAFETY: D3D12 devices are free-threaded. The self-referential descriptor
+  141: // pointers target the stable allocations owned by the boxes above; the boxes
+  142: // are moved only as owning handles and the pointees are not moved.
+  143: unsafe impl Send for ContextLifetime {}
+  144:
+  145: static CONTEXTS: OnceLock<Mutex<HashMap<usize, ContextLifetime>>> = OnceLock::new();
+  146:
+  147: fn contexts() -> &'static Mutex<HashMap<usize, ContextLifetime>> {
+  148:     CONTEXTS.get_or_init(|| Mutex::new(HashMap::new()))
+  149: }
+  150:
+  151: pub(crate) fn init(dir: &Path) -> bool {
+  152:     if FFX.get().is_some() {
+  153:         return true;
+  154:     }
+  155:
+  156:     match load(dir) {
+  157:         Ok(ffx) => {
+  158:             let _ = FFX.set(ffx);
+  159:             tracing::info!(
+  160:                 folder = %dir.display(),
+  161:                 version = "4.1.2",
+  162:                 "FSR4: AMD FidelityFX API exports and upscaler DLLs loaded; signatures valid"
+  163:             );
+  164:             true
+  165:         }
+  166:         Err(why) => {
+  167:             tracing::warn!(folder = %dir.display(), "FSR4: {why}; FSR4 stays off");
+  168:             false
+  169:         }
+  170:     }
+  171: }
+  172:
+  173: fn load(dir: &Path) -> Result<Ffx, String> {
+  174:     use windows_sys::Win32::System::LibraryLoader::{
+  175:         GetProcAddress, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR, LOAD_LIBRARY_SEARCH_SYSTEM32,
+  176:         LoadLibraryExW,
+  177:     };
+  178:
+  179:     let open = |name: &str| -> Result<Library, String> {
+  180:         let path = dir.join(name);
+  181:         if !path.is_file() {
+  182:             return Err(format!("{} is missing", path.display()));
+  183:         }
+  184:         super::verify_signature(&path)?;
+  185:         let file = super::wide(&path);
+  186:         // SAFETY: a NUL-terminated full path; search is restricted to this
+  187:         // DLL's directory and System32.
+  188:         let module = unsafe {
+  189:             LoadLibraryExW(
+  190:                 file.as_ptr(),
+  191:                 std::ptr::null_mut(),
+  192:                 LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32,
+  193:             )
+  194:         };
+  195:         if module.is_null() {
+  196:             return Err(format!("{name} did not load ({})", std::io::Error::last_os_error()));
+  197:         }
+  198:         Ok(Library(module))
+  199:     };
+  200:
+  201:     // Load the effect first so the API loader discovers the intended provider.
+  202:     let upscaler = open(UPSCALER)?;
+  203:     let loader = open(LOADER)?;
+  204:     let module = loader.0;
+  205:     let find = |name: &CStr| -> Result<*const c_void, String> {
+  206:         // SAFETY: a loaded module and a NUL-terminated export name.
+  207:         unsafe { GetProcAddress(module, name.as_ptr().cast()) }
+  208:             .map(|function| function as *const c_void)
+  209:             .ok_or_else(|| format!("{LOADER} has no {}", name.to_string_lossy()))
+  210:     };
+  211:
+  212:     // SAFETY: export signatures are declared by AMD's ffx_api.h.
+  213:     let create = unsafe { std::mem::transmute::<*const c_void, Create>(find(c"ffxCreateContext")?) };
+  214:     let destroy = unsafe { std::mem::transmute::<*const c_void, Destroy>(find(c"ffxDestroyContext")?) };
+  215:     let configure = unsafe { std::mem::transmute::<*const c_void, Configure>(find(c"ffxConfigure")?) };
+  216:     let query = unsafe { std::mem::transmute::<*const c_void, Query>(find(c"ffxQuery")?) };
+  217:     let dispatch = unsafe { std::mem::transmute::<*const c_void, Dispatch>(find(c"ffxDispatch")?) };
+  218:
+  219:     Ok(Ffx { create, destroy, configure, query, dispatch, _loader: loader, _upscaler: upscaler })
+  220: }
